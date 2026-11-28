@@ -73,8 +73,9 @@ export const TAG_COLORS = [
   { key: "red", name: "Red", dot: "bg-red-500", soft: "bg-red-50 text-red-700 border-red-200", ring: "ring-red-300" },
   { key: "orange", name: "Orange", dot: "bg-orange-500", soft: "bg-orange-50 text-orange-700 border-orange-200", ring: "ring-orange-300" },
   { key: "yellow", name: "Yellow", dot: "bg-yellow-400", soft: "bg-yellow-50 text-yellow-700 border-yellow-200", ring: "ring-yellow-300" },
-  { key: "green", name: "Green", dot: "bg-green-500", soft: "bg-green-50 text-green-700 border-green-200", ring: "ring-green-300" },
+  { key: "green", name: "Green", dot: "bg-emerald-200", soft: "bg-emerald-50 text-emerald-500 border-emerald-200", ring: "ring-emerald-300" },
   { key: "blue", name: "Blue", dot: "bg-blue-500", soft: "bg-blue-50 text-blue-700 border-blue-200", ring: "ring-blue-300" },
+  { key: "teal", name: "Teal", dot: "bg-teal-500", soft: "bg-teal-50 text-teal-700 border-teal-200", ring: "ring-teal-300" },
   { key: "purple", name: "Purple", dot: "bg-purple-500", soft: "bg-purple-50 text-purple-700 border-purple-200", ring: "ring-purple-300" },
   { key: "pink", name: "Pink", dot: "bg-pink-500", soft: "bg-pink-50 text-pink-700 border-pink-200", ring: "ring-pink-300" },
   { key: "gray", name: "Gray", dot: "bg-slate-400", soft: "bg-slate-100 text-slate-600 border-slate-300", ring: "ring-slate-300" },
@@ -215,14 +216,14 @@ const TagLabelRow = ({ color }) => {
       >
         {saving ? "Saving…" : "Save"}
       </Btn>
-      <span className="text-xs text-slate-400 w-16 shrink-0">{msg}</span>
+      {/* <span className="text-xs text-slate-400 w-16 shrink-0">{msg}</span> */}
     </div>
   );
 };
 
 // Section shown on the Options tab.
 export const TagMeaningsManager = () => (
-  <div className="mt-6">
+  <div>
     <div className="mb-3">
       <h3 className="text-base font-bold text-slate-800">Deal Tags</h3>
       <p className="text-xs text-slate-400 mt-0.5">

@@ -223,11 +223,38 @@ const DropdownManager = () => {
                 </button>
               );
             })}
+            <button
+              onClick={() => setActiveType("dealTags")}
+              className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors border-t border-slate-100
+                ${
+                  activeType === "dealTags"
+                    ? "bg-indigo-50 border-l-2 border-l-indigo-500"
+                    : "hover:bg-slate-50"
+                }`}
+            >
+              <span className="flex gap-0.5">
+                <span className="w-2 h-2 rounded-full bg-red-500" />
+                <span className="w-2 h-2 rounded-full bg-blue-500" />
+                <span className="w-2 h-2 rounded-full bg-green-500" />
+              </span>
+              <div className="flex-1 min-w-0">
+                <p
+                  className={`text-sm font-medium truncate ${activeType === "dealTags" ? "text-indigo-700" : "text-slate-700"}`}
+                >
+                  Deal Tags
+                </p>
+                <p className="text-xs text-slate-400">Name each colour</p>
+              </div>
+            </button>
           </div>
         </div>
 
-        {/* ── Right: options list ──────────────────────────────────── */}
+        {/* ── Right: tag meanings, or the options list ─────────────── */}
         <div className="flex-1">
+          {activeType === "dealTags" ? (
+            <TagMeaningsManager />
+          ) : (
+            <>
           <div className="bg-white rounded-xl border border-slate-200">
             {/* Header */}
             <div className="px-5 py-4 border-b border-slate-100">
@@ -357,11 +384,10 @@ const DropdownManager = () => {
             <strong>Deactivate:</strong> Removes from future dropdowns but keeps
             existing records intact.
           </div>
+            </>
+          )}
         </div>
       </div>
-
-      {/* ── Deal tag meanings ───────────────────────────────────── */}
-      <TagMeaningsManager />
     </div>
   );
 };
