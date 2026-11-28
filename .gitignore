@@ -11,6 +11,10 @@ node_modules
 # production
 /build
 
+# changes
+/Changes
+/.patch
+
 # misc
 .DS_Store
 .env

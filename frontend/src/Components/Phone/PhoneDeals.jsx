@@ -6,6 +6,13 @@ import PhoneFilters from "./PhoneFilters";
 import GstFilingModal from "./GstFilingModal";
 import { Modal, Btn, Toast, FullScreenSpinner } from "./PhoneUI";
 import BulkSaleModal from "./BulkSaleModal";
+import {
+  purchaseBillState,
+  sellingBillState,
+  TAG_COLORS,
+  TagDot,
+  tagText,
+} from "./PhoneBadges";
 
 const _now = new Date();
 const _defaultFrom = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-01`;
@@ -28,6 +35,9 @@ const INITIAL_FILTERS = {
   hasCommission: "",
   r1Status: "",
   r2Status: "",
+  purchaseBill: "",
+  sellingBill: "",
+  tag: "",
 };
 
 const MONTH_NAMES = [
@@ -70,6 +80,7 @@ const DealDateGroup = ({
   onEdit,
   onDelete,
   onRefresh,
+  onDealUpdated,
   formatCurrency,
   allExpanded,
 }) => {
@@ -154,6 +165,7 @@ const DealDateGroup = ({
               onEdit={onEdit}
               onDelete={onDelete}
               onRefresh={onRefresh}
+              onDealUpdated={onDealUpdated}
             />
           ))}
         </div>
@@ -189,8 +201,14 @@ const Capsule = ({ active, onClick, children, activeColor = "gray" }) => {
 
 // ── Main PhoneDeals ────────────────────────────────────────────────────────
 const PhoneDeals = () => {
-  const { getDeals, createDeal, updateDeal, deleteDeal, formatCurrency } =
-    usePhone();
+  const {
+    getDeals,
+    createDeal,
+    updateDeal,
+    deleteDeal,
+    formatCurrency,
+    tagLabels,
+  } = usePhone();
 
   const [deals, setDeals] = useState([]);
   const [allExpanded, setAllExpanded] = useState(null);
@@ -276,6 +294,12 @@ const PhoneDeals = () => {
     }
   };
 
+  // Replace one deal in the list with its freshly-saved version (no refetch,
+  // so an open card stays open). Used for quick edits like colour tags.
+  const handleDealUpdated = (updated) => {
+    setDeals((prev) => prev.map((d) => (d._id === updated._id ? updated : d)));
+  };
+
   // Jump to a specific month/year in the date filters
   const selectMonth = (year, month) => {
     const last = new Date(year, month, 0).getDate();
@@ -341,6 +365,13 @@ const PhoneDeals = () => {
     if (filters.hasCommission === "no" && d.commissionAmount > 0) return false;
     if (filters.r1Status && d.r1Status !== filters.r1Status) return false;
     if (filters.r2Status && d.r2Status !== filters.r2Status) return false;
+    if (filters.purchaseBill && purchaseBillState(d) !== filters.purchaseBill)
+      return false;
+    if (filters.sellingBill && sellingBillState(d) !== filters.sellingBill)
+      return false;
+    if (filters.tag === "none" && d.tagColor) return false;
+    if (filters.tag && filters.tag !== "none" && d.tagColor !== filters.tag)
+      return false;
     return true;
   });
 
@@ -384,6 +415,19 @@ const PhoneDeals = () => {
     { key: "", label: "All R3B", color: "slate" },
     { key: "filed", label: "R3B Filed", color: "emerald" },
     { key: "pending", label: "R3B Pending", color: "indigo" },
+    { key: "not_applicable", label: "N/A", color: "gray" },
+  ];
+
+  const purchaseBillCapsules = [
+    { key: "", label: "All Purchase Bills", color: "slate" },
+    { key: "attached", label: "Purchase Bill Attached", color: "emerald" },
+    { key: "missing", label: "Purchase Bill Missing", color: "amber" },
+  ];
+
+  const sellingBillCapsules = [
+    { key: "", label: "All Selling Bills", color: "slate" },
+    { key: "attached", label: "Selling Bill Attached", color: "emerald" },
+    { key: "missing", label: "Selling Bill Missing", color: "amber" },
     { key: "not_applicable", label: "N/A", color: "gray" },
   ];
 
@@ -675,6 +719,32 @@ const PhoneDeals = () => {
                   {r2Capsules.find((c) => c.key === filters.r2Status)?.label ||
                     "All R3B"}
                 </Capsule>
+
+                <Capsule
+                  active={true}
+                  activeColor={
+                    purchaseBillCapsules.find(
+                      (c) => c.key === filters.purchaseBill,
+                    )?.color || "slate"
+                  }
+                >
+                  {purchaseBillCapsules.find(
+                    (c) => c.key === filters.purchaseBill,
+                  )?.label || "All Purchase Bills"}
+                </Capsule>
+
+                <Capsule
+                  active={true}
+                  activeColor={
+                    sellingBillCapsules.find(
+                      (c) => c.key === filters.sellingBill,
+                    )?.color || "slate"
+                  }
+                >
+                  {sellingBillCapsules.find(
+                    (c) => c.key === filters.sellingBill,
+                  )?.label || "All Selling Bills"}
+                </Capsule>
               </div>
             )}
           </div>
@@ -688,7 +758,7 @@ const PhoneDeals = () => {
         <div
           className={`overflow-hidden transition-all duration-300 ease-in-out ${
             filtersOpen
-              ? "max-h-96 opacity-100 translate-y-0 mt-3"
+              ? "max-h-[32rem] opacity-100 translate-y-0 mt-3"
               : "max-h-0 opacity-0 -translate-y-2 mt-0"
           }`}
         >
@@ -764,6 +834,70 @@ const PhoneDeals = () => {
                 </Capsule>
               ))}
             </div>
+
+            {/* Purchase bill attached? */}
+            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
+              {purchaseBillCapsules.map((c) => (
+                <Capsule
+                  key={c.key || "all-pbill"}
+                  active={filters.purchaseBill === c.key}
+                  activeColor={c.color}
+                  onClick={() =>
+                    setFilters((f) => ({ ...f, purchaseBill: c.key }))
+                  }
+                >
+                  {c.label}
+                </Capsule>
+              ))}
+            </div>
+
+            {/* Selling bill attached? */}
+            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
+              {sellingBillCapsules.map((c) => (
+                <Capsule
+                  key={c.key || "all-sbill"}
+                  active={filters.sellingBill === c.key}
+                  activeColor={c.color}
+                  onClick={() =>
+                    setFilters((f) => ({ ...f, sellingBill: c.key }))
+                  }
+                >
+                  {c.label}
+                </Capsule>
+              ))}
+            </div>
+
+            {/* Tag (your own text per colour) */}
+            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
+              <Capsule
+                active={filters.tag === ""}
+                activeColor="slate"
+                onClick={() => setFilters((f) => ({ ...f, tag: "" }))}
+              >
+                All Tags
+              </Capsule>
+              {TAG_COLORS.map((c) => (
+                <button
+                  key={c.key}
+                  onClick={() => setFilters((f) => ({ ...f, tag: c.key }))}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    filters.tag === c.key
+                      ? `${c.soft} ring-2 ring-offset-1 ${c.ring}`
+                      : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <TagDot color={c.key} size="sm" />
+                  {tagText(tagLabels, c.key)}
+                </button>
+              ))}
+              <Capsule
+                active={filters.tag === "none"}
+                activeColor="gray"
+                onClick={() => setFilters((f) => ({ ...f, tag: "none" }))}
+              >
+                No Tag
+              </Capsule>
+            </div>
           </div>
         </div>
       </div>
@@ -790,6 +924,7 @@ const PhoneDeals = () => {
               onEdit={setEditDeal}
               onDelete={handleDelete}
               onRefresh={() => fetchDeals(filters.dateFrom, filters.dateTo)}
+              onDealUpdated={handleDealUpdated}
               formatCurrency={formatCurrency}
               allExpanded={allExpanded}
             />

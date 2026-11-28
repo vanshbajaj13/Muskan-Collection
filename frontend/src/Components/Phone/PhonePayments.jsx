@@ -4,12 +4,19 @@ import {
   Btn,
   Input,
   Field,
+  Select,
   Modal,
   Toast,
   ConfirmModal,
   SummaryCard,
   FullScreenSpinner,
 } from "./PhoneUI";
+import {
+  methodOptions,
+  methodStyle,
+  normalizeMethod,
+  PaymentMethodBadge,
+} from "./PhoneBadges";
 
 const _now = new Date();
 
@@ -88,7 +95,7 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
     if (initial?.date) return dateFromTs(initial.date);
     return new Date().toISOString().split("T")[0];
   });
-  const [method, setMethod] = useState(initial?.method || "");
+  const [method, setMethod] = useState(normalizeMethod(initial?.method));
   const [note, setNote] = useState(() => {
     if (!initial?.note) return "";
     const match = initial.note.match(/\. Note: (.+)$/);
@@ -352,8 +359,9 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
               />
             </Field>
             <Field label="Method (optional)">
-              <Input
-                placeholder="UPI / Cash / Bank Transfer"
+              <Select
+                options={methodOptions(method)}
+                placeholder="Select method"
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
               />
@@ -588,7 +596,13 @@ const ReceiptCard = ({ receipt, onDelete, onEdit, deleting, formatCurrency, form
     ) < 0.01;
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 hover:shadow-sm transition-shadow">
+    <div
+      className={`rounded-xl border hover:shadow-sm transition-shadow ${
+        methodStyle(receipt.method)
+          ? methodStyle(receipt.method).tint
+          : "bg-white border-slate-200"
+      }`}
+    >
       <div
         className="flex items-center gap-3 px-4 py-3 cursor-pointer"
         onClick={() => setExpanded((v) => !v)}
@@ -597,9 +611,9 @@ const ReceiptCard = ({ receipt, onDelete, onEdit, deleting, formatCurrency, form
           <p className="font-semibold text-emerald-700 text-base">
             {formatCurrency(receipt.amount)}
           </p>
-          <p className="text-xs text-slate-400">
-            {formatDate(receipt.date)}
-            {receipt.method && <span> · {receipt.method}</span>}
+          <p className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap">
+            <span>{formatDate(receipt.date)}</span>
+            <PaymentMethodBadge method={receipt.method} />
           </p>
         </div>
 

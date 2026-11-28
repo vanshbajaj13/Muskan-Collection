@@ -74,6 +74,7 @@ const request = async (url, options = {}, { retries = 1 } = {}) => {
 export const PhoneProvider = ({ children }) => {
   const [dropdowns, setDropdowns] = useState({});
   const [loadingDropdowns, setLoadingDropdowns] = useState(false);
+  const [tagLabels, setTagLabels] = useState({}); // { red: "Urgent", ... }
 
   const token = () => {
     const info = window.localStorage.getItem("userInfo");
@@ -104,6 +105,32 @@ export const PhoneProvider = ({ children }) => {
   useEffect(() => {
     fetchDropdowns();
   }, [fetchDropdowns]);
+
+  // ── Deal tag meanings (colour → label) ────────────────────────────────────
+  const fetchTagLabels = useCallback(async () => {
+    try {
+      const data = await request("/api/phones/tags", { headers: authHeaders() });
+      setTagLabels(data?.labels || {});
+    } catch (e) {
+      console.error("fetchTagLabels failed:", e);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    fetchTagLabels();
+  }, [fetchTagLabels]);
+
+  // Saving updates shared state, so every deal card re-renders with the new meaning.
+  const saveTagLabel = async (color, label) => {
+    const data = await request(`/api/phones/tags/${color}`, {
+      method: "PUT",
+      headers: authHeaders(true),
+      body: JSON.stringify({ label }),
+    });
+    setTagLabels((prev) => ({ ...prev, [color]: data?.label ?? label }));
+    return data;
+  };
 
   // ── Deal API helpers ──────────────────────────────────────────────────────
 
@@ -286,6 +313,7 @@ export const PhoneProvider = ({ children }) => {
     <PhoneContext.Provider
       value={{
         dropdowns, loadingDropdowns, fetchDropdowns, opts,
+        tagLabels, saveTagLabel,
         getDeals, createDeal, updateDeal, deleteDeal,
         addPayment, removePayment, getDealStats, setGstFiling,
         getPayments, getEligibleDeals, createPaymentReceipt,updatePaymentReceipt, deletePaymentReceipt,

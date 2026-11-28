@@ -9,6 +9,7 @@ import {
   Spinner,
   FullScreenSpinner,
 } from "./PhoneUI";
+import { TagMeaningsManager } from "./PhoneBadges";
 
 const TYPES = [
   {
@@ -358,6 +359,9 @@ const DropdownManager = () => {
           </div>
         </div>
       </div>
+
+      {/* ── Deal tag meanings ───────────────────────────────────── */}
+      <TagMeaningsManager />
     </div>
   );
 };

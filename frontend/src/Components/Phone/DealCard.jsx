@@ -6,12 +6,23 @@ import {
   Btn,
   Input,
   Field,
+  Select,
   ConfirmModal,
   Toast,
 } from "./PhoneUI";
 import { idealGst, GST_METHOD_LABEL } from "./gstUtils";
+import {
+  PAYMENT_METHODS,
+  methodStyle,
+  PaymentMethodBadge,
+  TagBadge,
+  TagPicker,
+  tagText,
+  purchaseBillState,
+  sellingBillState,
+} from "./PhoneBadges";
 
-const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
+const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
   const {
     formatCurrency,
     formatDate,
@@ -19,6 +30,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
     removePayment,
     updateDeal,
     tsFromDate,
+    tagLabels,
   } = usePhone();
   const [expanded, setExpanded] = useState(false);
   const [showPaymentForm, setShowPaymentForm] = useState(false);
@@ -26,7 +38,10 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
     amount: "",
     date: "",
     note: "",
+    method: "",
   });
+  const [savingTag, setSavingTag] = useState(false);
+  const [pendingTag, setPendingTag] = useState(null); // { color } awaiting typed CONFIRM
   const [savingPayment, setSavingPayment] = useState(false);
   const [removingPayment, setRemovingPayment] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -61,6 +76,35 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
     }
   };
 
+  // Assign / remove the deal's colour tag. The card stays open: when the parent
+  // supplies onDealUpdated we patch the deal in place instead of refetching.
+  const applyTag = async (tagColor) => {
+    setSavingTag(true);
+    try {
+      const updated = await updateDeal(deal._id, { tagColor });
+      if (onDealUpdated && updated) onDealUpdated(updated);
+      else onRefresh();
+    } catch (err) {
+      showCardToast(err.message || "Failed to update tag.");
+    } finally {
+      setSavingTag(false);
+      setPendingTag(null);
+    }
+  };
+
+  // First tag on an untagged deal saves straight away. Changing or removing an
+  // existing tag needs a typed CONFIRM so a stray tap can't overwrite it.
+  const handleTagChange = (tagColor) => {
+    if (deal.tagColor && deal.tagColor !== tagColor) {
+      setPendingTag({ color: tagColor });
+    } else if (tagColor !== (deal.tagColor || "")) {
+      applyTag(tagColor);
+    }
+  };
+
+  const purchaseBill = purchaseBillState(deal);
+  const sellingBill = sellingBillState(deal);
+
   const totalPaid = (deal.payments || []).reduce((s, p) => s + p.amount, 0);
   const pending = deal.sellingPrice
     ? Math.max(0, deal.sellingPrice - totalPaid)
@@ -78,8 +122,9 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
         amount: parseFloat(paymentForm.amount),
         date: tsFromDate(paymentForm.date),
         note: paymentForm.note,
+        method: paymentForm.method,
       });
-      setPaymentForm({ amount: "", date: "", note: "" });
+      setPaymentForm({ amount: "", date: "", note: "", method: "" });
       setShowPaymentForm(false);
       showCardToast("Payment added", "success");
       onRefresh();
@@ -141,6 +186,21 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
         />
       )}
 
+      {pendingTag && (
+        <ConfirmModal
+          title={pendingTag.color ? "Change this tag?" : "Remove this tag?"}
+          body={
+            pendingTag.color
+              ? `“${tagText(tagLabels, deal.tagColor)}” will be replaced with “${tagText(tagLabels, pendingTag.color)}”. Type CONFIRM to continue.`
+              : `The tag “${tagText(tagLabels, deal.tagColor)}” will be removed from ${deal.product}. Type CONFIRM to continue.`
+          }
+          confirmTextRequired={true}
+          onConfirm={() => applyTag(pendingTag.color)}
+          onCancel={() => setPendingTag(null)}
+          loading={savingTag}
+        />
+      )}
+
       {confirmDeletePayment && (
         <ConfirmModal
           title="Remove this payment?"
@@ -183,6 +243,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
             <p className="text-xs text-slate-400 ">
               {deal.purchaseAccount} · {deal.purchasedFrom}
             </p>
+            {deal.tagColor && <TagBadge color={deal.tagColor} className="mt-1" />}
           </div>
 
           {/* Status + pending */}
@@ -226,6 +287,25 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
             {deal.r2Status === "filed" && (
               <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
                 R3B ✓
+              </span>
+            )}
+            {purchaseBill === "attached" ? (
+              <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                Purchase bill ✓
+              </span>
+            ) : (
+              <span className="text-xs text-slate-500 font-medium bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                Purchase bill missing
+              </span>
+            )}
+            {sellingBill === "attached" && (
+              <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                Selling bill ✓
+              </span>
+            )}
+            {sellingBill === "missing" && (
+              <span className="text-xs text-slate-500 font-medium bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                Selling bill missing
               </span>
             )}
           </div>
@@ -624,6 +704,18 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
               </div>
             )}
 
+            {/* Tag */}
+            <div className="mb-4">
+              <p className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-2">
+                Tag
+              </p>
+              <TagPicker
+                value={deal.tagColor || ""}
+                onChange={handleTagChange}
+                disabled={savingTag}
+              />
+            </div>
+
             {/* Payments section */}
             <div className="mb-4">
               <div className="flex items-center justify-between mb-2">
@@ -645,7 +737,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
                   onSubmit={handleAddPayment}
                   className="bg-indigo-50 border border-indigo-100 rounded-lg p-3 mb-3"
                 >
-                  <div className="grid grid-cols-3 gap-2 mb-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
                     <Field label="Amount (₹)">
                       <Input
                         type="number"
@@ -675,9 +767,22 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
                         required
                       />
                     </Field>
+                    <Field label="Method (optional)">
+                      <Select
+                        options={PAYMENT_METHODS}
+                        placeholder="Select method"
+                        value={paymentForm.method}
+                        onChange={(e) =>
+                          setPaymentForm((f) => ({
+                            ...f,
+                            method: e.target.value,
+                          }))
+                        }
+                      />
+                    </Field>
                     <Field label="Note (optional)">
                       <Input
-                        placeholder="UPI / Cash / etc."
+                        placeholder="e.g. part payment"
                         value={paymentForm.note}
                         onChange={(e) =>
                           setPaymentForm((f) => ({
@@ -719,7 +824,11 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
                   {deal.payments.map((p) => (
                     <div
                       key={p._id}
-                      className="flex items-center gap-3 text-sm px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-100"
+                      className={`flex items-center gap-3 text-sm px-3 py-2 rounded-lg border ${
+                        methodStyle(p.method)
+                          ? methodStyle(p.method).tint
+                          : "bg-emerald-50 border-emerald-100"
+                      }`}
                     >
                       <span className="font-semibold text-emerald-700">
                         {formatCurrency(p.amount)}
@@ -727,6 +836,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh }) => {
                       <span className="text-slate-400 text-xs">
                         {formatDate(p.date)}
                       </span>
+                      <PaymentMethodBadge method={p.method} />
                       {p.receiptId && (
                         <span
                           className="text-xs font-medium text-violet-600 bg-violet-50 border border-violet-200 px-1.5 py-0.5 rounded"

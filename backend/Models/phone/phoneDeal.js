@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { TAG_COLORS } = require("./phoneTagLabel");
 
 // Each payment transaction for a deal
 const paymentSchema = new mongoose.Schema(
@@ -6,6 +7,7 @@ const paymentSchema = new mongoose.Schema(
     amount: { type: Number, required: true },
     date: { type: Number, required: true }, // timestamp
     note: { type: String, default: "" },
+    method: { type: String, default: "" }, // Cash / UPI / Bank Transfer (copied from the receipt)
     receiptId: { type: mongoose.Schema.Types.ObjectId, ref: "PhonePayment", default: null }, // links to unified payment receipt, null for legacy/manual entries
   },
   { _id: true }
@@ -56,6 +58,11 @@ const phoneDealSchema = new mongoose.Schema(
 
     // ── Meta ───────────────────────────────────────────────────────
     notes: { type: String, default: "" },
+
+    // ── Tag ────────────────────────────────────────────────────────
+    // Optional colour tag. Only the colour key is stored; its meaning lives in
+    // PhoneTagLabel so renaming a meaning updates every deal instantly.
+    tagColor: { type: String, default: "", enum: ["", ...TAG_COLORS] },
   },
   { timestamps: true }
 );

@@ -16,7 +16,7 @@ const PhoneFilters = ({
   showSearch = false,
   compact = false,
 }) => {
-  const { opts } = usePhone();
+  const { opts, tagLabels } = usePhone();
   const [open, setOpen] = useState(!compact);
 
   const set = (key, value) => onChange({ ...filters, [key]: value });
@@ -340,6 +340,9 @@ const PhoneFilters = ({
                   withGST: "GST",
                   hasCashback: "Cashback",
                   hasCommission: "Commission",
+                  purchaseBill: "Purchase Bill",
+                  sellingBill: "Selling Bill",
+                  tag: "Tag",
                 };
                 const valueLabels = {
                   hasCashback: {
@@ -349,6 +352,12 @@ const PhoneFilters = ({
                   },
                   hasCommission: { yes: "Has Commission", no: "No Commission" },
                   withGST: { true: "With GST", false: "Without GST" },
+                  purchaseBill: { attached: "Attached", missing: "Missing" },
+                  sellingBill: {
+                    attached: "Attached",
+                    missing: "Missing",
+                    not_applicable: "N/A",
+                  },
                   status: {
                     unsold: "Unsold",
                     pending_payment: "Payment Pending",
@@ -356,7 +365,12 @@ const PhoneFilters = ({
                     excess_payment: "Excess Payment",
                   },
                 };
-                const displayValue = valueLabels[key]?.[value] ?? value;
+                const displayValue =
+                  key === "tag"
+                    ? value === "none"
+                      ? "No tag"
+                      : tagLabels?.[value] || "Unnamed tag"
+                    : valueLabels[key]?.[value] ?? value;
                 return (
                   <span
                     key={key}
