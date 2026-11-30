@@ -92,6 +92,34 @@ router.patch("/:id", protect, protectVansh, async (req, res) => {
       );
     }
 
+    // Payment accounts live on receipts + the payment sub-docs inside deals
+    if (type === "paymentAccount") {
+      const { PhonePayment } = require("../../Models/phone/phonePayment");
+      await PhonePayment.updateMany(
+        { account: oldValue },
+        { $set: { account: newValue.trim() } }
+      );
+      await PhoneDeal.updateMany(
+        { "payments.account": oldValue },
+        { $set: { "payments.$[p].account": newValue.trim() } },
+        { arrayFilters: [{ "p.account": oldValue }] }
+      );
+    }
+
+    // Renaming a buyer also renames the "party" on payments
+    if (type === "soldTo") {
+      const { PhonePayment } = require("../../Models/phone/phonePayment");
+      await PhonePayment.updateMany(
+        { party: oldValue },
+        { $set: { party: newValue.trim() } }
+      );
+      await PhoneDeal.updateMany(
+        { "payments.party": oldValue },
+        { $set: { "payments.$[p].party": newValue.trim() } },
+        { arrayFilters: [{ "p.party": oldValue }] }
+      );
+    }
+
     // For "card" type, also update PersonalExpense.card
     if (type === "card") {
       await PersonalExpense.updateMany(

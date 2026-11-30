@@ -26,9 +26,15 @@ const TYPES = [
   },
   {
     key: "account",
-    label: "Accounts",
+    label: "Purchase Accounts",
     icon: "",
-    hint: "Whose account was used",
+    hint: "Whose account was used to buy",
+  },
+  {
+    key: "paymentAccount",
+    label: "Payment Accounts",
+    icon: "",
+    hint: "Bank / UPI / cash accounts where payments are received or sent from",
   },
   { key: "soldTo", label: "Sold To", icon: "", hint: "Buyers you sell to" },
   {

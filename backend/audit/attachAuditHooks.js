@@ -68,7 +68,7 @@ function summaryFor(entityType, doc) {
     return `${doc.product || "Deal"}${doc.soldTo ? ` → ${doc.soldTo}` : ""}`;
   }
   if (entityType === "PhonePayment") {
-    return `Payment of ₹${Number(doc.amount || 0).toLocaleString("en-IN")}`;
+    return `Payment ${doc.direction === "sent" ? "sent" : "received"} of ₹${Number(doc.amount || 0).toLocaleString("en-IN")}`;
   }
   return "";
 }

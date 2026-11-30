@@ -88,7 +88,9 @@ router.delete("/:id", protect, protectVansh, async (req, res) => {
 // ── ADD payment to deal (unified — also creates a PhonePayment receipt) ───
 router.post("/:id/payment", protect, protectVansh, async (req, res) => {
   try {
-    const { amount, date, note, method } = req.body;
+    const { amount, date, note, method, account, party, transactionNo } = req.body;
+    const direction = req.body.direction === "sent" ? "sent" : "received";
+    const sign = direction === "sent" ? -1 : 1;
     if (!amount || !date) {
       return res.status(400).json({ error: "amount and date are required" });
     }
@@ -102,9 +104,13 @@ router.post("/:id/payment", protect, protectVansh, async (req, res) => {
       amount: parseFloat(amount),
       date: parseInt(date),
       note: note
-        ? `Received ₹${Number(amount).toLocaleString("en-IN")} for ${deal.product}. Note: ${note}`
-        : `Received ₹${Number(amount).toLocaleString("en-IN")} for ${deal.product}`,
+        ? `${direction === "sent" ? "Sent" : "Received"} ₹${Number(amount).toLocaleString("en-IN")} for ${deal.product}. Note: ${note}`
+        : `${direction === "sent" ? "Sent" : "Received"} ₹${Number(amount).toLocaleString("en-IN")} for ${deal.product}`,
       method: method || "",
+      direction,
+      account: account || "",
+      party: party || "",
+      transactionNo: (transactionNo || "").trim(),
       allocations: [
         {
           dealId: deal._id,
@@ -117,7 +123,11 @@ router.post("/:id/payment", protect, protectVansh, async (req, res) => {
     await receipt.save();
 
     deal.payments.push({
-      amount: parseFloat(amount),
+      amount: sign * parseFloat(amount),
+      direction,
+      account: account || "",
+      party: party || "",
+      transactionNo: (transactionNo || "").trim(),
       date: parseInt(date),
       note: note || "",
       method: method || "",

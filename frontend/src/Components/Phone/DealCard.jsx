@@ -15,6 +15,10 @@ import {
   PAYMENT_METHODS,
   methodStyle,
   PaymentMethodBadge,
+  DirectionBadge,
+  InfoChip,
+  isSent,
+  directionStyle,
   TagBadge,
   TagPicker,
   tagText,
@@ -31,6 +35,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
     updateDeal,
     tsFromDate,
     tagLabels,
+    opts,
   } = usePhone();
   const [expanded, setExpanded] = useState(false);
   const [showPaymentForm, setShowPaymentForm] = useState(false);
@@ -39,6 +44,8 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
     date: "",
     note: "",
     method: "",
+    account: "",
+    transactionNo: "",
   });
   const [savingTag, setSavingTag] = useState(false);
   const [pendingTag, setPendingTag] = useState(null); // { color } awaiting typed CONFIRM
@@ -123,8 +130,10 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
         date: tsFromDate(paymentForm.date),
         note: paymentForm.note,
         method: paymentForm.method,
+        account: paymentForm.account,
+        transactionNo: paymentForm.transactionNo,
       });
-      setPaymentForm({ amount: "", date: "", note: "", method: "" });
+      setPaymentForm({ amount: "", date: "", note: "", method: "", account: "", transactionNo: "" });
       setShowPaymentForm(false);
       showCardToast("Payment added", "success");
       onRefresh();
@@ -720,7 +729,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
             <div className="mb-4">
               <div className="flex items-center justify-between mb-2">
                 <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
-                  Payments Received
+                  Payments
                 </p>
                 <Btn
                   variant="ghost"
@@ -780,6 +789,31 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                         }
                       />
                     </Field>
+                    <Field label="Received in (optional)">
+                      <Select
+                        options={opts("paymentAccount")}
+                        placeholder="Select account"
+                        value={paymentForm.account}
+                        onChange={(e) =>
+                          setPaymentForm((f) => ({
+                            ...f,
+                            account: e.target.value,
+                          }))
+                        }
+                      />
+                    </Field>
+                    <Field label="Transaction No. (optional)">
+                      <Input
+                        placeholder="UTR / ref no."
+                        value={paymentForm.transactionNo}
+                        onChange={(e) =>
+                          setPaymentForm((f) => ({
+                            ...f,
+                            transactionNo: e.target.value,
+                          }))
+                        }
+                      />
+                    </Field>
                     <Field label="Note (optional)">
                       <Input
                         placeholder="e.g. part payment"
@@ -824,19 +858,27 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                   {deal.payments.map((p) => (
                     <div
                       key={p._id}
-                      className={`flex items-center gap-3 text-sm px-3 py-2 rounded-lg border ${
-                        methodStyle(p.method)
-                          ? methodStyle(p.method).tint
-                          : "bg-emerald-50 border-emerald-100"
+                      className={`flex items-center gap-x-3 gap-y-1 flex-wrap text-sm px-3 py-2 rounded-lg border ${directionStyle(p).accent} ${
+                        isSent(p)
+                          ? directionStyle(p).tint
+                          : methodStyle(p.method)
+                            ? methodStyle(p.method).tint
+                            : "bg-emerald-50 border-emerald-100"
                       }`}
                     >
-                      <span className="font-semibold text-emerald-700">
-                        {formatCurrency(p.amount)}
+                      <span className={`font-semibold ${directionStyle(p).text}`}>
+                        {isSent(p)
+                          ? `− ${formatCurrency(Math.abs(p.amount))}`
+                          : formatCurrency(p.amount)}
                       </span>
+                      {isSent(p) && <DirectionBadge payment={p} />}
                       <span className="text-slate-400 text-xs">
                         {formatDate(p.date)}
                       </span>
                       <PaymentMethodBadge method={p.method} />
+                      <InfoChip title={isSent(p) ? "Sent from" : "Received in"}>{p.account}</InfoChip>
+                      <InfoChip title={isSent(p) ? "Sent to" : "Sent by"}>{p.party}</InfoChip>
+                      <InfoChip title="Transaction no.">{p.transactionNo ? `Txn ${p.transactionNo}` : ""}</InfoChip>
                       {p.receiptId && (
                         <span
                           className="text-xs font-medium text-violet-600 bg-violet-50 border border-violet-200 px-1.5 py-0.5 rounded"

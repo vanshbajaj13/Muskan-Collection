@@ -57,6 +57,55 @@ export const PaymentMethodBadge = ({ method, className = "" }) => {
   );
 };
 
+// ── Payment direction (received / sent) ──────────────────────────────────────
+// Received = green (money in), Sent = rose (money out). Old records have no
+// direction and are always treated as "received".
+export const isSent = (p) => p?.direction === "sent";
+
+export const DIRECTION_STYLES = {
+  received: {
+    label: "Received",
+    badge: "bg-emerald-100 text-emerald-800 border-emerald-300",
+    tint: "bg-emerald-50 border-emerald-200",
+    accent: "border-l-4 border-l-emerald-400",
+    text: "text-emerald-700",
+    sign: "",
+  },
+  sent: {
+    label: "Sent",
+    badge: "bg-rose-100 text-rose-800 border-rose-300",
+    tint: "bg-rose-50 border-rose-200",
+    accent: "border-l-4 border-l-rose-500",
+    text: "text-rose-600",
+    sign: "− ",
+  },
+};
+
+export const directionStyle = (p) =>
+  DIRECTION_STYLES[isSent(p) ? "sent" : "received"];
+
+export const DirectionBadge = ({ payment, className = "" }) => {
+  const s = directionStyle(payment);
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border ${s.badge} ${className}`}
+    >
+      {isSent(payment) ? "↑ Sent" : "↓ Received"}
+    </span>
+  );
+};
+
+// Small neutral chip: account / party / txn no.
+export const InfoChip = ({ children, title, className = "" }) =>
+  children ? (
+    <span
+      title={title}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border bg-slate-100 text-slate-600 border-slate-200 ${className}`}
+    >
+      {children}
+    </span>
+  ) : null;
+
 // ── Bill attached? ───────────────────────────────────────────────────────────
 // "attached" | "missing" | "not_applicable"
 export const purchaseBillState = (d) =>

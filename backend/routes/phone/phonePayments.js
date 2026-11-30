@@ -7,14 +7,15 @@ const protect = require("../../middlewares/authMiddleWare");
 const protectVansh = require("../../middlewares/phoneAuthMiddleware");
 
 // ── Helper: build the auto note for a receipt ─────────────────────────────
-function buildReceiptNote(amount, allocations, userNote) {
+function buildReceiptNote(amount, allocations, userNote, direction = "received") {
+  const verb = direction === "sent" ? "Sent" : "Received";
   const breakup = allocations
     .map((a) => `${a.product || "Deal"}${a.soldTo ? ` (${a.soldTo})` : ""}: ₹${a.amount.toLocaleString("en-IN")}`)
     .join(", ");
   const auto =
     allocations.length > 1
-      ? `Received ₹${amount.toLocaleString("en-IN")} — split across ${allocations.length} deals: ${breakup}`
-      : `Received ₹${amount.toLocaleString("en-IN")} for ${breakup}`;
+      ? `${verb} ₹${amount.toLocaleString("en-IN")} — split across ${allocations.length} deals: ${breakup}`
+      : `${verb} ₹${amount.toLocaleString("en-IN")} for ${breakup}`;
   return userNote ? `${auto}. Note: ${userNote}` : auto;
 }
 
@@ -84,6 +85,7 @@ router.get("/eligible-deals", protect, protectVansh, async (req, res) => {
       sellingPrice: d.sellingPrice,
       totalPaymentsReceived: d.totalPaymentsReceived,
       paymentPending: d.paymentPending,
+      paymentExcess: d.paymentExcess,
       dealStatus: d.dealStatus,
       purchaseDate: d.purchaseDate,
       saleDate: d.saleDate,
@@ -103,7 +105,9 @@ router.get("/eligible-deals", protect, protectVansh, async (req, res) => {
 router.post("/", protect, protectVansh, async (req, res) => {
   const session = await mongoose.startSession();
   try {
-    const { amount, date, note, method, allocations, dealId } = req.body;
+    const { amount, date, note, method, allocations, dealId, account, party, transactionNo } = req.body;
+    const direction = req.body.direction === "sent" ? "sent" : "received";
+    const sign = direction === "sent" ? -1 : 1;
 
     if (!amount || !date) {
       return res.status(400).json({ error: "amount and date are required" });
@@ -147,8 +151,12 @@ router.post("/", protect, protectVansh, async (req, res) => {
       const receipt = new PhonePayment({
         amount: Number(amount),
         date: parseInt(date),
-        note: buildReceiptNote(Number(amount), enrichedAllocs, note),
+        note: buildReceiptNote(Number(amount), enrichedAllocs, note, direction),
         method: method || "",
+        direction,
+        account: account || "",
+        party: party || "",
+        transactionNo: (transactionNo || "").trim(),
         allocations: enrichedAllocs,
       });
       await receipt.save({ session });
@@ -160,7 +168,11 @@ router.post("/", protect, protectVansh, async (req, res) => {
           {
             $push: {
               payments: {
-                amount: a.amount,
+                amount: sign * a.amount,
+                direction,
+                account: account || "",
+                party: party || "",
+                transactionNo: (transactionNo || "").trim(),
                 date: parseInt(date),
                 note: buildDealPaymentNote(Number(amount), a.amount, enrichedAllocs, note),
                 method: method || "",
@@ -196,6 +208,18 @@ router.patch("/:id", protect, protectVansh, async (req, res) => {
     if (!existing) return res.status(404).json({ message: "Payment not found" });
 
     const { amount, date, note, method, allocations } = req.body;
+    // Fields not sent keep their stored value (old clients / old receipts stay valid)
+    const direction =
+      req.body.direction === "sent" || req.body.direction === "received"
+        ? req.body.direction
+        : existing.direction || "received";
+    const sign = direction === "sent" ? -1 : 1;
+    const account = req.body.account !== undefined ? req.body.account : existing.account;
+    const party = req.body.party !== undefined ? req.body.party : existing.party;
+    const transactionNo =
+      req.body.transactionNo !== undefined
+        ? String(req.body.transactionNo || "").trim()
+        : existing.transactionNo;
 
     if (!amount || !date || !allocations || allocations.length === 0) {
       return res.status(400).json({ error: "amount, date, and allocations are required" });
@@ -240,8 +264,12 @@ router.patch("/:id", protect, protectVansh, async (req, res) => {
       // Step 3 — update the receipt document in place
       existing.amount = Number(amount);
       existing.date = parseInt(date);
-      existing.note = buildReceiptNote(Number(amount), enrichedAllocs, note);
+      existing.note = buildReceiptNote(Number(amount), enrichedAllocs, note, direction);
       existing.method = method !== undefined ? method : existing.method;
+      existing.direction = direction;
+      existing.account = account || "";
+      existing.party = party || "";
+      existing.transactionNo = transactionNo || "";
       existing.allocations = enrichedAllocs;
       await existing.save({ session });
 
@@ -252,7 +280,11 @@ router.patch("/:id", protect, protectVansh, async (req, res) => {
           {
             $push: {
               payments: {
-                amount: a.amount,
+                amount: sign * a.amount,
+                direction,
+                account: account || "",
+                party: party || "",
+                transactionNo: transactionNo || "",
                 date: parseInt(date),
                 note: buildDealPaymentNote(Number(amount), a.amount, enrichedAllocs, note),
                 method: existing.method || "",

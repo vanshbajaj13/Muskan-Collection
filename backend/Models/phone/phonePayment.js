@@ -20,6 +20,12 @@ const phonePaymentSchema = new mongoose.Schema(
     date: { type: Number, required: true },       // timestamp
     note: { type: String, default: "" },          // user note (auto-generated breakup appended)
     method: { type: String, default: "" },        // optional: UPI / Cash / Bank Transfer etc.
+    // "received" (default, = all existing records) or "sent" (refund / excess settlement).
+    // `amount` and allocation amounts are always stored POSITIVE here; direction says which way.
+    direction: { type: String, enum: ["received", "sent"], default: "received" },
+    account: { type: String, default: "" },       // our account the money came INTO (received) / went OUT of (sent)
+    party: { type: String, default: "" },         // who sent it to us (received) / whom we sent it to (sent) — "soldTo" list
+    transactionNo: { type: String, default: "" }, // optional UTR / reference no.
     allocations: [allocationSchema],
   },
   { timestamps: true }

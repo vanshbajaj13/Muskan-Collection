@@ -16,6 +16,10 @@ import {
   methodStyle,
   normalizeMethod,
   PaymentMethodBadge,
+  DirectionBadge,
+  InfoChip,
+  isSent,
+  directionStyle,
 } from "./PhoneBadges";
 
 const _now = new Date();
@@ -29,9 +33,28 @@ const MONTH_NAMES = [
 // Pass 1: fill each deal up to its paymentPending (skips unsold/excess/zero-pending).
 // Pass 2: spread any leftover evenly across open deals (unsold, excess, zero-pending).
 //         If no open deals, dump remainder onto the last deal.
-function autoAllocate(totalAmount, selectedDeals) {
+function autoAllocate(totalAmount, selectedDeals, direction = "received") {
   let remaining = totalAmount;
   const result = {};
+
+  // SENT (refund / excess settlement): fill each deal up to the excess it was
+  // overpaid by; anything left over goes on the last deal (user can edit).
+  if (direction === "sent") {
+    selectedDeals.forEach((d) => {
+      const excess =
+        d.paymentExcess !== undefined
+          ? d.paymentExcess || 0
+          : Math.max(0, (d.totalPaymentsReceived || 0) - (d.sellingPrice || 0));
+      const take = excess > 0 ? Math.min(remaining, excess) : 0;
+      result[d._id] = take;
+      remaining -= take;
+    });
+    if (remaining > 0 && selectedDeals.length > 0) {
+      const lastId = selectedDeals[selectedDeals.length - 1]._id;
+      result[lastId] = (result[lastId] || 0) + remaining;
+    }
+    return result;
+  }
 
   // Pass 1 — fill deals that have a real pending amount
   selectedDeals.forEach((d) => {
@@ -85,9 +108,19 @@ function groupByMonth(receipts) {
 }
 
 // ── Shared Payment Form (used by both Add and Edit modals) ────────────────
-const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
-  const { getEligibleDeals, createPaymentReceipt, formatCurrency, tsFromDate, dateFromTs } =
+const PaymentForm = ({ initial, onClose, onSuccess, mode = "add", initialDirection = "received" }) => {
+  const { getEligibleDeals, createPaymentReceipt, formatCurrency, tsFromDate, dateFromTs, opts } =
     usePhone();
+
+  // Direction: "received" (default) or "sent" (refund / excess settlement)
+  const [direction, setDirection] = useState(initial?.direction || initialDirection);
+  const sent = direction === "sent";
+  const dir = directionStyle({ direction });
+  const sign = sent ? -1 : 1;
+  const [account, setAccount] = useState(initial?.account || "");
+  const [party, setParty] = useState(initial?.party || "");
+  const [partyTouched, setPartyTouched] = useState(!!initial?.party);
+  const [transactionNo, setTransactionNo] = useState(initial?.transactionNo || "");
 
   // Core fields
   const [amount, setAmount] = useState(initial ? String(initial.amount) : "");
@@ -133,8 +166,10 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
         (a) => (a.dealId?.toString?.() || String(a.dealId)) === String(deal._id)
       );
       if (!originalAlloc) return deal;
-      const restoredPending = (deal.paymentPending || 0) + originalAlloc.amount;
-      const restoredReceived = Math.max(0, (deal.totalPaymentsReceived || 0) - originalAlloc.amount);
+      // Stored allocation amounts are positive; a "sent" receipt counted as negative on the deal
+      const originalSigned = initial.direction === "sent" ? -originalAlloc.amount : originalAlloc.amount;
+      const restoredPending = (deal.paymentPending || 0) + originalSigned;
+      const restoredReceived = (deal.totalPaymentsReceived || 0) - originalSigned;
       let restoredStatus = deal.dealStatus;
       if (deal.sellingPrice) {
         if (restoredReceived > deal.sellingPrice) restoredStatus = "excess_payment";
@@ -188,14 +223,24 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
       .map((id) => eligibleDeals.find((d) => d._id === id || d._id?.toString() === id))
       .filter(Boolean);
 
-    const result = autoAllocate(amt, selectedDeals);
+    const result = autoAllocate(amt, selectedDeals, direction);
     const stringified = {};
     Object.entries(result).forEach(([k, v]) => {
       stringified[k] = v > 0 ? String(v) : "";
     });
     setAllocations(stringified);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amount, selectedIds, autoSplit, eligibleDeals]);
+  }, [amount, selectedIds, autoSplit, eligibleDeals, direction]);
+
+  // Suggest the buyer as the party once deals are picked (never overrides a manual choice)
+  useEffect(() => {
+    if (partyTouched || selectedIds.length === 0) return;
+    const first = selectedIds
+      .map((id) => eligibleDeals.find((d) => d._id === id))
+      .find((d) => d && d.soldTo);
+    if (first) setParty(first.soldTo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedIds, eligibleDeals, partyTouched]);
 
   // Toggling a deal selects/deselects it. On deselect we also clear its
   // allocation value so a stale amount can't reappear if it's re-selected.
@@ -272,6 +317,10 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
         date: tsFromDate(date),
         note,
         method,
+        direction,
+        account,
+        party,
+        transactionNo: transactionNo.trim(),
         allocations: allocs,
       };
 
@@ -300,7 +349,17 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
     }
   };
 
-  const title = mode === "edit" ? "Edit Payment" : "Add Payment Received";
+  const title =
+    mode === "edit" ? "Edit Payment" : sent ? "Record Payment Sent" : "Add Payment Received";
+
+  const accountOptions = (() => {
+    const list = opts("paymentAccount");
+    return account && !list.includes(account) ? [...list, account] : list;
+  })();
+  const partyOptions = (() => {
+    const list = opts("soldTo");
+    return party && !list.includes(party) ? [...list, party] : list;
+  })();
 
   return (
     <>
@@ -338,8 +397,34 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
       <Modal title={title} onClose={onClose} wide={true}>
         {saving && <FullScreenSpinner message="Updating payment…" />}
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Direction toggle — Received is the default */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setDirection("received")}
+              className={`py-2 rounded-lg text-sm font-semibold border transition-colors ${
+                !sent
+                  ? "bg-emerald-500 text-white border-emerald-500 shadow-sm"
+                  : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              ↓ Received
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirection("sent")}
+              className={`py-2 rounded-lg text-sm font-semibold border transition-colors ${
+                sent
+                  ? "bg-rose-500 text-white border-rose-500 shadow-sm"
+                  : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              ↑ Sent (refund / settle excess)
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Field label="Amount Received (₹)" required>
+            <Field label={sent ? "Amount Sent (₹)" : "Amount Received (₹)"} required>
               <Input
                 type="number"
                 min="0"
@@ -364,6 +449,35 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
                 placeholder="Select method"
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Field label={sent ? "Sent From (account)" : "Received In (account)"}>
+              <Select
+                options={accountOptions}
+                placeholder="Select account"
+                value={account}
+                onChange={(e) => setAccount(e.target.value)}
+              />
+            </Field>
+            <Field label={sent ? "Sent To (whom)" : "Sent By (who paid)"}>
+              <Select
+                options={partyOptions}
+                placeholder="Select person"
+                value={party}
+                onChange={(e) => {
+                  setPartyTouched(true);
+                  setParty(e.target.value);
+                }}
+              />
+            </Field>
+            <Field label="Transaction No. (optional)">
+              <Input
+                placeholder="UTR / reference no."
+                value={transactionNo}
+                onChange={(e) => setTransactionNo(e.target.value)}
               />
             </Field>
           </div>
@@ -415,7 +529,7 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
                     const thisAlloc = parseFloat(allocations[id] || 0) || 0;
                     const receivedBefore = d.totalPaymentsReceived || 0;
 
-                    const projectedReceived = checked ? receivedBefore + thisAlloc : receivedBefore;
+                    const projectedReceived = checked ? receivedBefore + sign * thisAlloc : receivedBefore;
                     let projectedStatus = d.dealStatus;
                     if (d.sellingPrice) {
                       if (projectedReceived > d.sellingPrice) projectedStatus = "excess_payment";
@@ -463,9 +577,11 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
                           {checked && (
                             <div className="mt-2 rounded-lg bg-white border border-indigo-100 p-2 text-xs space-y-1">
                               <div className="flex justify-between items-center">
-                                <span className="text-slate-500">This Receipt (allocated)</span>
-                                <span className="font-semibold text-indigo-600">
-                                  + {formatCurrency(thisAlloc)}
+                                <span className="text-slate-500">
+                                  {sent ? "This Refund (allocated)" : "This Receipt (allocated)"}
+                                </span>
+                                <span className={`font-semibold ${dir.text}`}>
+                                  {sent ? "−" : "+"} {formatCurrency(thisAlloc)}
                                 </span>
                               </div>
                               <div className="flex justify-between items-center border-t border-slate-100 pt-1">
@@ -566,7 +682,7 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
             </Btn>
             <Btn
               type="submit"
-              variant="primary"
+              variant={sent ? "danger" : "primary"}
               className="flex-1"
               disabled={saving || !isValid}
               title={
@@ -577,7 +693,7 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add" }) => {
             >
               {saving
                 ? mode === "edit" ? "Updating…" : "Saving…"
-                : mode === "edit" ? "Update Payment" : "Save Payment"}
+                : mode === "edit" ? "Update Payment" : sent ? "Save Sent Payment" : "Save Payment"}
             </Btn>
           </div>
         </form>
@@ -597,10 +713,12 @@ const ReceiptCard = ({ receipt, onDelete, onEdit, deleting, formatCurrency, form
 
   return (
     <div
-      className={`rounded-xl border hover:shadow-sm transition-shadow ${
-        methodStyle(receipt.method)
-          ? methodStyle(receipt.method).tint
-          : "bg-white border-slate-200"
+      className={`rounded-xl border hover:shadow-sm transition-shadow ${directionStyle(receipt).accent} ${
+        isSent(receipt)
+          ? directionStyle(receipt).tint
+          : methodStyle(receipt.method)
+            ? methodStyle(receipt.method).tint
+            : "bg-white border-slate-200"
       }`}
     >
       <div
@@ -608,12 +726,25 @@ const ReceiptCard = ({ receipt, onDelete, onEdit, deleting, formatCurrency, form
         onClick={() => setExpanded((v) => !v)}
       >
         <div className="flex-1 min-w-0">
-          <p className="font-semibold text-emerald-700 text-base">
+          <p className={`font-semibold text-base ${directionStyle(receipt).text}`}>
+            {directionStyle(receipt).sign}
             {formatCurrency(receipt.amount)}
           </p>
           <p className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap">
             <span>{formatDate(receipt.date)}</span>
+            <DirectionBadge payment={receipt} />
             <PaymentMethodBadge method={receipt.method} />
+          </p>
+          <p className="text-xs flex items-center gap-1.5 flex-wrap mt-1 empty:hidden">
+            <InfoChip title={isSent(receipt) ? "Sent from" : "Received in"}>
+              {receipt.account ? `${isSent(receipt) ? "From" : "In"}: ${receipt.account}` : ""}
+            </InfoChip>
+            <InfoChip title={isSent(receipt) ? "Sent to" : "Sent by"}>
+              {receipt.party ? `${isSent(receipt) ? "To" : "By"}: ${receipt.party}` : ""}
+            </InfoChip>
+            <InfoChip title="Transaction no.">
+              {receipt.transactionNo ? `Txn ${receipt.transactionNo}` : ""}
+            </InfoChip>
           </p>
         </div>
 
@@ -658,7 +789,8 @@ const ReceiptCard = ({ receipt, onDelete, onEdit, deleting, formatCurrency, form
                   {a.product || "Deal"}
                   {a.soldTo && <span className="text-slate-400"> → {a.soldTo}</span>}
                 </span>
-                <span className="font-semibold text-emerald-600 shrink-0 ml-3">
+                <span className={`font-semibold shrink-0 ml-3 ${directionStyle(receipt).text}`}>
+                  {directionStyle(receipt).sign}
                   {formatCurrency(a.amount)}
                 </span>
               </div>
@@ -707,6 +839,7 @@ const Capsule = ({ active, onClick, children, activeColor = "gray" }) => {
     slate: "bg-slate-600 text-white border-slate-600 shadow-sm",
     gray: "bg-slate-300 text-white border-slate-300 shadow-sm",
     violet: "bg-violet-400 text-white border-violet-400 shadow-sm",
+    rose: "bg-rose-500 text-white border-rose-500 shadow-sm",
   };
   return (
     <button
@@ -727,7 +860,7 @@ const MonthGroup = ({ group, onDelete, onEdit, deletingId, formatCurrency, forma
     if (allExpanded !== null) setOpen(allExpanded);
   }, [allExpanded]);
 
-  const total = group.receipts.reduce((s, r) => s + r.amount, 0);
+  const total = group.receipts.reduce((s, r) => s + (isSent(r) ? -r.amount : r.amount), 0);
   const splitCount = group.receipts.filter((r) => r.allocations.length > 1).length;
 
   return (
@@ -748,8 +881,9 @@ const MonthGroup = ({ group, onDelete, onEdit, deletingId, formatCurrency, forma
           )}
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs font-semibold text-emerald-600">
-            {formatCurrency(total)}
+          <span className={`text-xs font-semibold ${total < 0 ? "text-rose-600" : "text-emerald-600"}`}>
+            {total < 0 ? "− " : ""}
+            {formatCurrency(Math.abs(total))}
           </span>
           <span className="text-slate-400 text-xs">{open ? "▲" : "▼"}</span>
         </div>
@@ -781,6 +915,7 @@ const PhonePayments = () => {
   const [receipts, setReceipts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [showSent, setShowSent] = useState(false);
   const [editReceipt, setEditReceipt] = useState(null);
   const [toast, setToast] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -839,6 +974,8 @@ const PhonePayments = () => {
 
   const statusFiltered = receipts.filter((r) => {
     switch (statusFilter) {
+      case "received": return !isSent(r);
+      case "sent": return isSent(r);
       case "split": return r.allocations.length > 1;
       case "single": return r.allocations.length === 1;
       case "partial": return !isFullyApplied(r);
@@ -857,12 +994,16 @@ const PhonePayments = () => {
 
   const groups = groupByMonth(monthFiltered);
 
-  const totalReceived = monthFiltered.reduce((s, r) => s + r.amount, 0);
+  const totalReceived = monthFiltered.filter((r) => !isSent(r)).reduce((s, r) => s + r.amount, 0);
+  const totalSent = monthFiltered.filter(isSent).reduce((s, r) => s + r.amount, 0);
+  const netReceived = totalReceived - totalSent;
   const splitCount = monthFiltered.filter((r) => r.allocations.length > 1).length;
   const partialCount = monthFiltered.filter((r) => !isFullyApplied(r)).length;
 
   const statusCapsules = [
     { key: "all", label: "All", color: "gray" },
+    { key: "received", label: "Received", color: "emerald" },
+    { key: "sent", label: "Sent", color: "rose" },
     { key: "split", label: "Split Payments", color: "violet" },
     { key: "single", label: "Single Deal", color: "indigo" },
     { key: "full", label: "Fully Applied", color: "emerald" },
@@ -900,6 +1041,19 @@ const PhonePayments = () => {
         />
       )}
 
+      {showSent && (
+        <PaymentForm
+          initialDirection="sent"
+          onClose={() => setShowSent(false)}
+          onSuccess={() => {
+            setShowSent(false);
+            showToast("Sent payment recorded and adjusted on the selected deals");
+            fetchReceipts();
+          }}
+          mode="add"
+        />
+      )}
+
       {editReceipt && (
         <PaymentForm
           initial={editReceipt}
@@ -915,7 +1069,7 @@ const PhonePayments = () => {
 
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-800">Payments Received</h2>
+          <h2 className="text-xl font-bold text-slate-800">Payments</h2>
           <p className="text-sm text-slate-400">
             {monthFiltered.length} transaction{monthFiltered.length !== 1 ? "s" : ""}
             {groups.length > 0 && ` · ${groups.length} month${groups.length !== 1 ? "s" : ""}`}
@@ -927,6 +1081,9 @@ const PhonePayments = () => {
             onClick={() => setAllExpanded((v) => (v === false ? true : false))}
           >
             {allExpanded === false ? "Expand All" : "Collapse All"}
+          </Btn>
+          <Btn variant="danger" onClick={() => setShowSent(true)}>
+            ↑ Send
           </Btn>
           <Btn variant="primary" onClick={() => setShowAdd(true)}>
             + Add Payment
@@ -994,8 +1151,20 @@ const PhonePayments = () => {
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-5">
         <SummaryCard label="Total Received" value={formatCurrency(totalReceived)} accent="emerald" />
+        <SummaryCard
+          label="Sent Out"
+          value={formatCurrency(totalSent)}
+          sub="refunds / excess settled"
+          accent={totalSent > 0 ? "rose" : "slate"}
+        />
+        <SummaryCard
+          label="Net Received"
+          value={`${netReceived < 0 ? "− " : ""}${formatCurrency(Math.abs(netReceived))}`}
+          sub="received minus sent"
+          accent="indigo"
+        />
         <SummaryCard
           label="Split Payments"
           value={splitCount}

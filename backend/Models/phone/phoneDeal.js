@@ -4,7 +4,14 @@ const { TAG_COLORS } = require("./phoneTagLabel");
 // Each payment transaction for a deal
 const paymentSchema = new mongoose.Schema(
   {
+    // SIGNED: positive = received, negative = sent back (refund / excess settlement).
+    // All deal virtuals just sum this field, so a refund automatically reduces
+    // totalPaymentsReceived and removes/lowers any excess.
     amount: { type: Number, required: true },
+    direction: { type: String, enum: ["received", "sent"], default: "received" },
+    account: { type: String, default: "" },
+    party: { type: String, default: "" },
+    transactionNo: { type: String, default: "" },
     date: { type: Number, required: true }, // timestamp
     note: { type: String, default: "" },
     method: { type: String, default: "" }, // Cash / UPI / Bank Transfer (copied from the receipt)
