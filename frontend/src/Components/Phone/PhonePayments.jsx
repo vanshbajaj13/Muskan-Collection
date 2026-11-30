@@ -20,6 +20,7 @@ import {
   InfoChip,
   isSent,
   directionStyle,
+  TagBadge,
 } from "./PhoneBadges";
 
 const _now = new Date();
@@ -109,7 +110,7 @@ function groupByMonth(receipts) {
 
 // ── Shared Payment Form (used by both Add and Edit modals) ────────────────
 const PaymentForm = ({ initial, onClose, onSuccess, mode = "add", initialDirection = "received" }) => {
-  const { getEligibleDeals, createPaymentReceipt, formatCurrency, tsFromDate, dateFromTs, opts } =
+  const { getEligibleDeals, createPaymentReceipt, formatCurrency, formatDate, tsFromDate, dateFromTs, opts } =
     usePhone();
 
   // Direction: "received" (default) or "sent" (refund / excess settlement)
@@ -506,7 +507,7 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add", initialDirecti
             </div>
 
             <Input
-              placeholder="Search by product or buyer…"
+              placeholder="Search by product, buyer or purchased from…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="mb-2"
@@ -559,6 +560,23 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add", initialDirecti
                               </span>
                             )}
                           </p>
+
+                          {/* Differentiators for look-alike deals */}
+                          {(d.purchasedFrom || d.tagColor || d.purchaseDate) && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              {d.purchasedFrom && (
+                                <InfoChip title="Purchased from">
+                                  From: {d.purchasedFrom}
+                                </InfoChip>
+                              )}
+                              {d.purchaseDate && (
+                                <InfoChip title="Purchase date">
+                                  Bought {formatDate(d.purchaseDate)}
+                                </InfoChip>
+                              )}
+                              {d.tagColor && <TagBadge color={d.tagColor} />}
+                            </div>
+                          )}
 
                           {d.dealStatus !== "unsold" && d.sellingPrice ? (
                             <p className="text-xs text-slate-400 mt-0.5">

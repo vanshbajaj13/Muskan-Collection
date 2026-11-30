@@ -81,7 +81,12 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
         sellingPrice: unit(initial.sellingPrice),
       });
       setShowSaleFields(
-        !!(initial.soldTo || initial.sellingPrice || initial.saleDate),
+        !!(
+          initial.soldTo ||
+          initial.sellingPrice ||
+          initial.saleDate ||
+          (initial.sellingBillUrl || "").trim()
+        ),
       );
       // Existing deal already has a saved GST charge — treat it as
       // user-chosen so the auto-calc effect doesn't stomp on it.

@@ -111,10 +111,15 @@ export const InfoChip = ({ children, title, className = "" }) =>
 export const purchaseBillState = (d) =>
   (d.purchaseBillUrl || "").trim() ? "attached" : "missing";
 
-// Selling bill only applies to GST deals that have been sold.
+// Selling bill only applies to GST deals.
+// A bill link always counts as "attached" — even if the deal has no selling
+// details yet (bill raised on paper only, item not actually sold). Without a
+// bill, a deal is "missing" only once it has been sold, else not applicable.
 export const sellingBillState = (d) => {
-  if (!d.withGST || !d.sellingPrice) return "not_applicable";
-  return (d.sellingBillUrl || "").trim() ? "attached" : "missing";
+  if (!d.withGST) return "not_applicable";
+  if ((d.sellingBillUrl || "").trim()) return "attached";
+  if (!d.sellingPrice) return "not_applicable";
+  return "missing";
 };
 
 // ── Deal tag colours ─────────────────────────────────────────────────────────

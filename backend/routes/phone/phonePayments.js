@@ -66,7 +66,12 @@ router.get("/eligible-deals", protect, protectVansh, async (req, res) => {
     // Apply search filter on product/soldTo (case-insensitive)
     if (search) {
       const re = new RegExp(search, "i");
-      deals = deals.filter((d) => re.test(d.product) || re.test(d.soldTo || ""));
+      deals = deals.filter(
+        (d) =>
+          re.test(d.product) ||
+          re.test(d.soldTo || "") ||
+          re.test(d.purchasedFrom || ""),
+      );
     }
 
     // Filter to pending/unsold by default unless includeUnsold/all explicitly requested
@@ -89,6 +94,9 @@ router.get("/eligible-deals", protect, protectVansh, async (req, res) => {
       dealStatus: d.dealStatus,
       purchaseDate: d.purchaseDate,
       saleDate: d.saleDate,
+      // Extra context so similar-looking deals can be told apart in the payment form
+      purchasedFrom: d.purchasedFrom || "",
+      tagColor: d.tagColor || "",
     }));
 
     res.json({ deals: result, total: result.length });
