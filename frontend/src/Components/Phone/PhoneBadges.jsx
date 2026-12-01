@@ -137,6 +137,14 @@ export const TAG_COLORS = [
 
 const tagMeta = (key) => TAG_COLORS.find((c) => c.key === key) || null;
 
+// Every tag on a deal, as an array of colour keys. Deals now hold `tags`;
+// older deals only have the single legacy `tagColor`, so fall back to that.
+export const getDealTags = (deal) => {
+  if (!deal) return [];
+  if (Array.isArray(deal.tags) && deal.tags.length > 0) return deal.tags;
+  return deal.tagColor ? [deal.tagColor] : [];
+};
+
 // The user's own text for a colour. No fallback to the colour name — if a
 // colour has no meaning yet it is shown as "Unnamed tag" until one is set.
 export const tagText = (labels, key) => (labels && labels[key]) || "Unnamed tag";
@@ -171,20 +179,39 @@ export const TagBadge = ({ color, className = "" }) => {
   );
 };
 
-// Pills (dot + your own text) to assign / remove a tag on a deal.
-export const TagPicker = ({ value, onChange, disabled = false }) => {
+// All of a deal's tags, side by side.
+export const TagBadges = ({ tags = [], className = "" }) => {
+  if (!tags.length) return null;
+  return (
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${className}`}>
+      {tags.map((t) => (
+        <TagBadge key={t} color={t} />
+      ))}
+    </div>
+  );
+};
+
+// Pills (dot + your own text) to add / remove tags on a deal. A deal can hold
+// several: tapping a pill toggles it. `value` is the array of selected colour
+// keys; `onToggle(key)` fires per tap and `onClear()` for "Clear all".
+export const TagPicker = ({
+  value = [],
+  onToggle,
+  onClear,
+  disabled = false,
+}) => {
   const { tagLabels } = usePhone();
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
         {TAG_COLORS.map((c) => {
-          const selected = value === c.key;
+          const selected = value.includes(c.key);
           return (
             <button
               key={c.key}
               type="button"
               disabled={disabled}
-              onClick={() => onChange(selected ? "" : c.key)}
+              onClick={() => onToggle(c.key)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold transition disabled:opacity-40 ${
                 selected
                   ? `${c.soft} ring-2 ring-offset-1 ${c.ring}`
@@ -196,21 +223,21 @@ export const TagPicker = ({ value, onChange, disabled = false }) => {
             </button>
           );
         })}
-        {value && (
+        {value.length > 0 && (
           <button
             type="button"
             disabled={disabled}
-            onClick={() => onChange("")}
+            onClick={onClear}
             className="text-xs font-medium text-slate-400 hover:text-rose-500 underline disabled:opacity-40 ml-1"
           >
-            Remove tag
+            {value.length > 1 ? "Clear all tags" : "Remove tag"}
           </button>
         )}
       </div>
       <p className="text-xs text-slate-400 mt-1.5">
-        {value
-          ? "Changing or removing a tag asks for confirmation."
-          : "No tag (optional). Set what each colour means in Options → Deal Tags."}
+        {value.length > 0
+          ? "Tap more colours to add tags. Removing a tag asks for confirmation."
+          : "No tags (optional). Set what each colour means in Options → Deal Tags."}
       </p>
     </div>
   );
@@ -222,8 +249,8 @@ const TagLabelRow = ({ color }) => {
   const saved = (tagLabels && tagLabels[color.key]) || "";
   const [draft, setDraft] = useState(saved);
   const [saving, setSaving] = useState(false);
+  // eslint-disable-next-line
   const [msg, setMsg] = useState("");
-
   useEffect(() => {
     setDraft(saved);
   }, [saved]);

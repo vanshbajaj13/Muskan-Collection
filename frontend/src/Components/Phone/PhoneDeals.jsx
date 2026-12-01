@@ -3,16 +3,11 @@ import { usePhone } from "./PhoneContext";
 import DealCard from "./DealCard";
 import DealForm from "./DealForm";
 import PhoneFilters from "./PhoneFilters";
+import PhoneQuickFilters from "./PhoneQuickFilters";
 import GstFilingModal from "./GstFilingModal";
 import { Modal, Btn, Toast, FullScreenSpinner } from "./PhoneUI";
 import BulkSaleModal from "./BulkSaleModal";
-import {
-  purchaseBillState,
-  sellingBillState,
-  TAG_COLORS,
-  TagDot,
-  tagText,
-} from "./PhoneBadges";
+import { matchesBillFilters, matchesTagFilters, TAG_FILTER_DEFAULTS } from "./phoneFilterUtils";
 
 const _now = new Date();
 const _defaultFrom = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-01`;
@@ -37,7 +32,7 @@ const INITIAL_FILTERS = {
   r2Status: "",
   purchaseBill: "",
   sellingBill: "",
-  tag: "",
+  ...TAG_FILTER_DEFAULTS, // tags, tagMatch, excludeTags, noTag
 };
 
 const MONTH_NAMES = [
@@ -174,31 +169,6 @@ const DealDateGroup = ({
   );
 };
 
-// ── Capsule filter button ───────────────────────────────────────────────────
-const Capsule = ({ active, onClick, children, activeColor = "gray" }) => {
-  const activeClasses = {
-    indigo: "bg-indigo-600 text-white border-indigo-600 shadow-sm",
-    emerald: "bg-emerald-400 text-white border-emerald-400 shadow-sm",
-    amber: "bg-amber-300 text-white border-amber-300 shadow-sm",
-    slate: "bg-slate-600 text-white border-slate-600 shadow-sm",
-    gray: "bg-slate-300 text-white border-slate-300 shadow-sm",
-    rose: "bg-rose-500 text-white border-rose-500 shadow-sm",
-  };
-  return (
-    <button
-      onClick={onClick}
-      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap
-        ${
-          active
-            ? activeClasses[activeColor]
-            : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
-        }`}
-    >
-      {children}
-    </button>
-  );
-};
-
 // ── Main PhoneDeals ────────────────────────────────────────────────────────
 const PhoneDeals = () => {
   const {
@@ -207,7 +177,6 @@ const PhoneDeals = () => {
     updateDeal,
     deleteDeal,
     formatCurrency,
-    tagLabels,
   } = usePhone();
 
   const [deals, setDeals] = useState([]);
@@ -217,7 +186,6 @@ const PhoneDeals = () => {
   const [toast, setToast] = useState(null);
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Month-picker: tracks which year is visible in the strip
   const [stripYear, setStripYear] = useState(_now.getFullYear());
@@ -365,13 +333,8 @@ const PhoneDeals = () => {
     if (filters.hasCommission === "no" && d.commissionAmount > 0) return false;
     if (filters.r1Status && d.r1Status !== filters.r1Status) return false;
     if (filters.r2Status && d.r2Status !== filters.r2Status) return false;
-    if (filters.purchaseBill && purchaseBillState(d) !== filters.purchaseBill)
-      return false;
-    if (filters.sellingBill && sellingBillState(d) !== filters.sellingBill)
-      return false;
-    if (filters.tag === "none" && d.tagColor) return false;
-    if (filters.tag && filters.tag !== "none" && d.tagColor !== filters.tag)
-      return false;
+    if (!matchesBillFilters(d, filters)) return false;
+    if (!matchesTagFilters(d, filters)) return false;
     return true;
   });
 
@@ -387,55 +350,6 @@ const PhoneDeals = () => {
   );
 
   const dateGroups = groupByDate(visible);
-
-  // ── Status / cashback capsule definitions ────────────────────────────────
-  const statusCapsules = [
-    { key: "all", label: "All Status", color: "slate" },
-    { key: "unsold", label: "Unsold", color: "gray" },
-    { key: "pending_payment", label: "Payment Pending", color: "amber" },
-    { key: "complete", label: "Complete", color: "emerald" },
-    { key: "excess_payment", label: "Excess Payment", color: "rose" },
-  ];
-
-  const cashbackCapsules = [
-    { key: "", label: "All", color: "slate" },
-    { key: "yes", label: "Cashback Received", color: "emerald" },
-    { key: "expected", label: "Cashback Pending", color: "amber" },
-    { key: "no", label: "No Cashback", color: "gray" },
-  ];
-
-  const r1Capsules = [
-    { key: "", label: "All R1", color: "slate" },
-    { key: "filed", label: "R1 Filed", color: "emerald" },
-    { key: "pending", label: "R1 Pending", color: "indigo" },
-    { key: "not_applicable", label: "N/A", color: "gray" },
-  ];
-
-  const r2Capsules = [
-    { key: "", label: "All R3B", color: "slate" },
-    { key: "filed", label: "R3B Filed", color: "emerald" },
-    { key: "pending", label: "R3B Pending", color: "indigo" },
-    { key: "not_applicable", label: "N/A", color: "gray" },
-  ];
-
-  const purchaseBillCapsules = [
-    { key: "", label: "All Purchase Bills", color: "slate" },
-    { key: "attached", label: "Purchase Bill Attached", color: "emerald" },
-    { key: "missing", label: "Purchase Bill Missing", color: "amber" },
-  ];
-
-  const sellingBillCapsules = [
-    { key: "", label: "All Selling Bills", color: "slate" },
-    { key: "attached", label: "Selling Bill Attached", color: "emerald" },
-    { key: "missing", label: "Selling Bill Missing", color: "amber" },
-    { key: "not_applicable", label: "N/A", color: "gray" },
-  ];
-
-  const gstCapsules = [
-    { key: "", label: "All", color: "slate" },
-    { key: "true", label: "With GST", color: "indigo" },
-    { key: "false", label: "Without GST", color: "gray" },
-  ];
 
   return (
     <div className="relative">
@@ -650,257 +564,8 @@ const PhoneDeals = () => {
         </div>
       </div>
 
-      {/* Quick capsule filters: collapsible */}
-      <div className="mb-5">
-        {/* Filter header */}
-        <button
-          onClick={() => setFiltersOpen((v) => !v)}
-          className="w-full flex items-center justify-between px-4 py-2.5 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-sm font-semibold text-slate-700 shrink-0">
-              Filters
-            </span>
-
-            {/* Show selected filters when collapsed */}
-            {!filtersOpen && (
-              <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto hide-scrollbar">
-                <Capsule
-                  active={true}
-                  activeColor={
-                    statusCapsules.find((c) => c.key === filters.status)
-                      ?.color || "slate"
-                  }
-                >
-                  {statusCapsules.find((c) => c.key === filters.status)
-                    ?.label || "All Status"}
-                </Capsule>
-
-                <Capsule
-                  active={true}
-                  activeColor={
-                    cashbackCapsules.find((c) => c.key === filters.hasCashback)
-                      ?.color || "slate"
-                  }
-                >
-                  {cashbackCapsules.find((c) => c.key === filters.hasCashback)
-                    ?.label || "All"}
-                </Capsule>
-
-                <Capsule
-                  active={true}
-                  activeColor={
-                    gstCapsules.find((c) => c.key === filters.withGST)?.color ||
-                    "slate"
-                  }
-                >
-                  {gstCapsules.find((c) => c.key === filters.withGST)?.label ||
-                    "All"}
-                </Capsule>
-
-                <Capsule
-                  active={true}
-                  activeColor={
-                    r1Capsules.find((c) => c.key === filters.r1Status)?.color ||
-                    "slate"
-                  }
-                >
-                  {r1Capsules.find((c) => c.key === filters.r1Status)?.label ||
-                    "All R1"}
-                </Capsule>
-
-                <Capsule
-                  active={true}
-                  activeColor={
-                    r2Capsules.find((c) => c.key === filters.r2Status)?.color ||
-                    "slate"
-                  }
-                >
-                  {r2Capsules.find((c) => c.key === filters.r2Status)?.label ||
-                    "All R3B"}
-                </Capsule>
-
-                <Capsule
-                  active={true}
-                  activeColor={
-                    purchaseBillCapsules.find(
-                      (c) => c.key === filters.purchaseBill,
-                    )?.color || "slate"
-                  }
-                >
-                  {purchaseBillCapsules.find(
-                    (c) => c.key === filters.purchaseBill,
-                  )?.label || "All Purchase Bills"}
-                </Capsule>
-
-                <Capsule
-                  active={true}
-                  activeColor={
-                    sellingBillCapsules.find(
-                      (c) => c.key === filters.sellingBill,
-                    )?.color || "slate"
-                  }
-                >
-                  {sellingBillCapsules.find(
-                    (c) => c.key === filters.sellingBill,
-                  )?.label || "All Selling Bills"}
-                </Capsule>
-              </div>
-            )}
-          </div>
-
-          <span className="text-slate-400 text-xs shrink-0 ml-3">
-            {filtersOpen ? "▲" : "▼"}
-          </span>
-        </button>
-
-        {/* Expanded filters */}
-        <div
-          className={`overflow-hidden transition-all duration-300 ease-in-out ${
-            filtersOpen
-              ? "max-h-[32rem] opacity-100 translate-y-0 mt-3"
-              : "max-h-0 opacity-0 -translate-y-2 mt-0"
-          }`}
-        >
-          <div className="space-y-2">
-            {/* Status */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              {statusCapsules.map((c) => (
-                <Capsule
-                  key={c.key}
-                  active={filters.status === c.key}
-                  activeColor={c.color}
-                  onClick={() => setFilters((f) => ({ ...f, status: c.key }))}
-                >
-                  {c.label}
-                </Capsule>
-              ))}
-            </div>
-
-            {/* Cashback */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              {cashbackCapsules.map((c) => (
-                <Capsule
-                  key={c.key || "all"}
-                  active={filters.hasCashback === c.key}
-                  activeColor={c.color}
-                  onClick={() =>
-                    setFilters((f) => ({ ...f, hasCashback: c.key }))
-                  }
-                >
-                  {c.label}
-                </Capsule>
-              ))}
-            </div>
-
-            {/* GST */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              {gstCapsules.map((c) => (
-                <Capsule
-                  key={c.key || "all-gst"}
-                  active={filters.withGST === c.key}
-                  activeColor={c.color}
-                  onClick={() => setFilters((f) => ({ ...f, withGST: c.key }))}
-                >
-                  {c.label}
-                </Capsule>
-              ))}
-            </div>
-
-            {/* R1 */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              {r1Capsules.map((c) => (
-                <Capsule
-                  key={c.key || "all-r1"}
-                  active={filters.r1Status === c.key}
-                  activeColor={c.color}
-                  onClick={() => setFilters((f) => ({ ...f, r1Status: c.key }))}
-                >
-                  {c.label}
-                </Capsule>
-              ))}
-            </div>
-
-            {/* R3B (stored as r2Filed) */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              {r2Capsules.map((c) => (
-                <Capsule
-                  key={c.key || "all-r2"}
-                  active={filters.r2Status === c.key}
-                  activeColor={c.color}
-                  onClick={() => setFilters((f) => ({ ...f, r2Status: c.key }))}
-                >
-                  {c.label}
-                </Capsule>
-              ))}
-            </div>
-
-            {/* Purchase bill attached? */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              {purchaseBillCapsules.map((c) => (
-                <Capsule
-                  key={c.key || "all-pbill"}
-                  active={filters.purchaseBill === c.key}
-                  activeColor={c.color}
-                  onClick={() =>
-                    setFilters((f) => ({ ...f, purchaseBill: c.key }))
-                  }
-                >
-                  {c.label}
-                </Capsule>
-              ))}
-            </div>
-
-            {/* Selling bill attached? */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              {sellingBillCapsules.map((c) => (
-                <Capsule
-                  key={c.key || "all-sbill"}
-                  active={filters.sellingBill === c.key}
-                  activeColor={c.color}
-                  onClick={() =>
-                    setFilters((f) => ({ ...f, sellingBill: c.key }))
-                  }
-                >
-                  {c.label}
-                </Capsule>
-              ))}
-            </div>
-
-            {/* Tag (your own text per colour) */}
-            <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">
-              <Capsule
-                active={filters.tag === ""}
-                activeColor="slate"
-                onClick={() => setFilters((f) => ({ ...f, tag: "" }))}
-              >
-                All Tags
-              </Capsule>
-              {TAG_COLORS.map((c) => (
-                <button
-                  key={c.key}
-                  onClick={() => setFilters((f) => ({ ...f, tag: c.key }))}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap ${
-                    filters.tag === c.key
-                      ? `${c.soft} ring-2 ring-offset-1 ${c.ring}`
-                      : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  <TagDot color={c.key} size="sm" />
-                  {tagText(tagLabels, c.key)}
-                </button>
-              ))}
-              <Capsule
-                active={filters.tag === "none"}
-                activeColor="gray"
-                onClick={() => setFilters((f) => ({ ...f, tag: "none" }))}
-              >
-                No Tag
-              </Capsule>
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* Quick capsule filters (shared with Payments & Dashboard) */}
+      <PhoneQuickFilters filters={filters} setFilters={setFilters} />
 
       {/* Grouped deals list */}
       {loading ? (

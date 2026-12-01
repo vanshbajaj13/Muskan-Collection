@@ -19,8 +19,9 @@ import {
   InfoChip,
   isSent,
   directionStyle,
-  TagBadge,
+  TagBadges,
   TagPicker,
+  getDealTags,
   tagText,
   purchaseBillState,
   sellingBillState,
@@ -48,7 +49,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
     transactionNo: "",
   });
   const [savingTag, setSavingTag] = useState(false);
-  const [pendingTag, setPendingTag] = useState(null); // { color } awaiting typed CONFIRM
+  const [pendingTag, setPendingTag] = useState(null); // { remove: colour | null (= all) } awaiting typed CONFIRM
   const [savingPayment, setSavingPayment] = useState(false);
   const [removingPayment, setRemovingPayment] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -83,12 +84,20 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
     }
   };
 
-  // Assign / remove the deal's colour tag. The card stays open: when the parent
+  // A deal can carry several colour tags (older deals may still hold one in the
+  // legacy `tagColor` field — getDealTags reads both).
+  const dealTags = getDealTags(deal);
+
+  // Save the deal's full tag list. The card stays open: when the parent
   // supplies onDealUpdated we patch the deal in place instead of refetching.
-  const applyTag = async (tagColor) => {
+  // `tagColor: ""` retires the legacy field so a removed tag can't come back.
+  const applyTags = async (nextTags) => {
     setSavingTag(true);
     try {
-      const updated = await updateDeal(deal._id, { tagColor });
+      const updated = await updateDeal(deal._id, {
+        tags: nextTags,
+        tagColor: "",
+      });
       if (onDealUpdated && updated) onDealUpdated(updated);
       else onRefresh();
     } catch (err) {
@@ -99,15 +108,17 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
     }
   };
 
-  // First tag on an untagged deal saves straight away. Changing or removing an
-  // existing tag needs a typed CONFIRM so a stray tap can't overwrite it.
-  const handleTagChange = (tagColor) => {
-    if (deal.tagColor && deal.tagColor !== tagColor) {
-      setPendingTag({ color: tagColor });
-    } else if (tagColor !== (deal.tagColor || "")) {
-      applyTag(tagColor);
+  // Adding a tag saves straight away. Removing one (or clearing them all)
+  // needs a typed CONFIRM so a stray tap can't wipe a tag.
+  const handleTagToggle = (color) => {
+    if (dealTags.includes(color)) {
+      setPendingTag({ remove: color });
+    } else {
+      applyTags([...dealTags, color]);
     }
   };
+
+  const handleTagsClear = () => setPendingTag({ remove: null });
 
   const purchaseBill = purchaseBillState(deal);
   const sellingBill = sellingBillState(deal);
@@ -197,14 +208,20 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
 
       {pendingTag && (
         <ConfirmModal
-          title={pendingTag.color ? "Change this tag?" : "Remove this tag?"}
+          title={pendingTag.remove ? "Remove this tag?" : "Clear all tags?"}
           body={
-            pendingTag.color
-              ? `“${tagText(tagLabels, deal.tagColor)}” will be replaced with “${tagText(tagLabels, pendingTag.color)}”. Type CONFIRM to continue.`
-              : `The tag “${tagText(tagLabels, deal.tagColor)}” will be removed from ${deal.product}. Type CONFIRM to continue.`
+            pendingTag.remove
+              ? `The tag “${tagText(tagLabels, pendingTag.remove)}” will be removed from ${deal.product}. Type CONFIRM to continue.`
+              : `All ${dealTags.length} tags will be removed from ${deal.product}. Type CONFIRM to continue.`
           }
           confirmTextRequired={true}
-          onConfirm={() => applyTag(pendingTag.color)}
+          onConfirm={() =>
+            applyTags(
+              pendingTag.remove
+                ? dealTags.filter((t) => t !== pendingTag.remove)
+                : [],
+            )
+          }
           onCancel={() => setPendingTag(null)}
           loading={savingTag}
         />
@@ -252,7 +269,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
             <p className="text-xs text-slate-400 ">
               {deal.purchaseAccount} · {deal.purchasedFrom}
             </p>
-            {deal.tagColor && <TagBadge color={deal.tagColor} className="mt-1" />}
+            <TagBadges tags={dealTags} className="mt-1" />
           </div>
 
           {/* Status + pending */}
@@ -716,11 +733,12 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
             {/* Tag */}
             <div className="mb-4">
               <p className="text-xs font-bold uppercase tracking-widest text-slate-500 mb-2">
-                Tag
+                Tags
               </p>
               <TagPicker
-                value={deal.tagColor || ""}
-                onChange={handleTagChange}
+                value={dealTags}
+                onToggle={handleTagToggle}
+                onClear={handleTagsClear}
                 disabled={savingTag}
               />
             </div>

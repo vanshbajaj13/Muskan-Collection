@@ -10,6 +10,7 @@ import {
   ComboBox,
 } from "./PhoneUI";
 import { gstOnMargin } from "./gstUtils";
+import { TagBadges } from "./PhoneBadges";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Bulk sale details.
@@ -275,6 +276,26 @@ const BulkSaleModal = ({ onClose, onDone }) => {
     }
   };
 
+// Every tag on a deal, as an array of colour keys. Deals now hold `tags`;
+// older deals only have the single legacy `tagColor`, so fall back to that.
+const getDealTags = (deal) => {
+  if (!deal) return [];
+  if (Array.isArray(deal.tags) && deal.tags.length > 0) return deal.tags;
+  return deal.tagColor ? [deal.tagColor] : [];
+};
+
+
+// Small neutral chip: account / party / txn no.
+const InfoChip = ({ children, title, className = "" }) =>
+  children ? (
+    <span
+      title={title}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border bg-slate-100 text-slate-600 border-slate-200 ${className}`}
+    >
+      {children}
+    </span>
+  ) : null;
+  
   return (
     <Modal title="Bulk Sale Details" onClose={onClose} wide>
       {confirming && (
@@ -411,6 +432,24 @@ const BulkSaleModal = ({ onClose, onDone }) => {
                             GST
                           </span>
                         )}
+                        {/* Differentiators for look-alike deals */}
+                                                  {(d.purchasedFrom ||
+                                                    getDealTags(d).length > 0 ||
+                                                    d.purchaseDate) && (
+                                                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                                      {d.purchasedFrom && (
+                                                        <InfoChip title="Purchased from">
+                                                          From: {d.purchasedFrom}
+                                                        </InfoChip>
+                                                      )}
+                                                      {d.purchaseDate && (
+                                                        <InfoChip title="Purchase date">
+                                                          Bought {formatDate(d.purchaseDate)}
+                                                        </InfoChip>
+                                                      )}
+                                                      <TagBadges tags={getDealTags(d)} />
+                                                    </div>
+                                                  )}
                       </p>
                       <p className="text-xs text-slate-400 truncate">
                         Bought {formatDate(d.purchaseDate)}

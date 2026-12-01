@@ -97,6 +97,7 @@ router.get("/eligible-deals", protect, protectVansh, async (req, res) => {
       // Extra context so similar-looking deals can be told apart in the payment form
       purchasedFrom: d.purchasedFrom || "",
       tagColor: d.tagColor || "",
+      tags: d.tags && d.tags.length ? d.tags : d.tagColor ? [d.tagColor] : [],
     }));
 
     res.json({ deals: result, total: result.length });

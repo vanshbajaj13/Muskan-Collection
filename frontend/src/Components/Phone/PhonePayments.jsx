@@ -20,10 +20,39 @@ import {
   InfoChip,
   isSent,
   directionStyle,
-  TagBadge,
+  TagBadges,
+  getDealTags,
 } from "./PhoneBadges";
+import PhoneFilters from "./PhoneFilters";
+import PhoneQuickFilters from "./PhoneQuickFilters";
+import {
+  matchesDealFilters,
+  hasActiveDealFilters,
+  TAG_FILTER_DEFAULTS,
+} from "./phoneFilterUtils";
 
 const _now = new Date();
+
+// Same deal-level filters as Deals & Dashboard. A payment is shown when ANY of
+// the deals it was applied to matches. (Month is picked with the strip below.)
+const INITIAL_FILTERS = {
+  search: "",
+  status: "all",
+  product: "",
+  account: "",
+  purchasedFrom: "",
+  soldTo: "",
+  creditCard: "",
+  commissionTo: "",
+  withGST: "",
+  hasCashback: "",
+  hasCommission: "",
+  r1Status: "",
+  r2Status: "",
+  purchaseBill: "",
+  sellingBill: "",
+  ...TAG_FILTER_DEFAULTS, // tags, tagMatch, excludeTags, noTag
+};
 
 const MONTH_NAMES = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -562,7 +591,9 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add", initialDirecti
                           </p>
 
                           {/* Differentiators for look-alike deals */}
-                          {(d.purchasedFrom || d.tagColor || d.purchaseDate) && (
+                          {(d.purchasedFrom ||
+                            getDealTags(d).length > 0 ||
+                            d.purchaseDate) && (
                             <div className="flex flex-wrap items-center gap-1.5 mt-1">
                               {d.purchasedFrom && (
                                 <InfoChip title="Purchased from">
@@ -574,7 +605,7 @@ const PaymentForm = ({ initial, onClose, onSuccess, mode = "add", initialDirecti
                                   Bought {formatDate(d.purchaseDate)}
                                 </InfoChip>
                               )}
-                              {d.tagColor && <TagBadge color={d.tagColor} />}
+                              <TagBadges tags={getDealTags(d)} />
                             </div>
                           )}
 
@@ -928,9 +959,11 @@ const MonthGroup = ({ group, onDelete, onEdit, deletingId, formatCurrency, forma
 
 // ── Main PhonePayments ────────────────────────────────────────────────────────
 const PhonePayments = () => {
-  const { getPayments, deletePaymentReceipt, formatCurrency, formatDate } = usePhone();
+  const { getPayments, getDeals, deletePaymentReceipt, formatCurrency, formatDate } = usePhone();
 
   const [receipts, setReceipts] = useState([]);
+  const [allDeals, setAllDeals] = useState([]); // for deal-level filters
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [loading, setLoading] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [showSent, setShowSent] = useState(false);
@@ -952,8 +985,11 @@ const PhonePayments = () => {
   const fetchReceipts = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getPayments();
-      setReceipts(data.receipts || []);
+      // Deals are loaded alongside so receipts can be filtered by their deals.
+      const [pay, dl] = await Promise.allSettled([getPayments(), getDeals()]);
+      if (pay.status === "rejected") throw pay.reason;
+      setReceipts(pay.value.receipts || []);
+      if (dl.status === "fulfilled") setAllDeals(dl.value.deals || []);
     } catch (e) {
       showToast(e.message || "Failed to load payments", "error");
     } finally {
@@ -1002,13 +1038,51 @@ const PhonePayments = () => {
     }
   });
 
+  // Deal-level filters + search: a receipt passes when any deal it was applied to matches.
+  const dealsById = {};
+  allDeals.forEach((d) => {
+    dealsById[d._id] = d;
+  });
+  const dealFiltersOn = hasActiveDealFilters(filters);
+  const searchQ = (filters.search || "").trim().toLowerCase();
+
+  const dealFiltered = statusFiltered.filter((r) => {
+    if (dealFiltersOn) {
+      const hit = r.allocations.some((a) => {
+        const d = dealsById[a.dealId];
+        return d && matchesDealFilters(d, filters);
+      });
+      if (!hit) return false;
+    }
+    if (searchQ) {
+      const hay = [
+        r.party,
+        r.account,
+        r.note,
+        r.transactionNo,
+        r.method,
+        ...r.allocations.flatMap((a) => [
+          a.product,
+          a.soldTo,
+          dealsById[a.dealId]?.product,
+          dealsById[a.dealId]?.notes,
+        ]),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(searchQ)) return false;
+    }
+    return true;
+  });
+
   const monthFiltered = selectedMonthKey
-    ? statusFiltered.filter((r) => {
+    ? dealFiltered.filter((r) => {
         const d = new Date(r.date);
         const key = `${d.getFullYear()}-${d.getMonth() + 1}`;
         return key === selectedMonthKey;
       })
-    : statusFiltered;
+    : dealFiltered;
 
   const groups = groupByMonth(monthFiltered);
 
@@ -1109,6 +1183,15 @@ const PhonePayments = () => {
         </div>
       </div>
 
+      {/* Same filters as the Deals tab (dates are picked with the month strip) */}
+      <PhoneFilters
+        filters={filters}
+        onChange={setFilters}
+        showSearch={true}
+        compact={true}
+        showDates={false}
+      />
+
       <div className="bg-white border border-slate-200 rounded-xl mb-4 overflow-hidden">
         <div className="flex items-center justify-between px-4 py-2 border-b border-slate-100 bg-slate-50">
           <button
@@ -1196,6 +1279,14 @@ const PhonePayments = () => {
           accent={partialCount > 0 ? "amber" : "slate"}
         />
       </div>
+
+      {/* Quick capsule filters (shared with Deals & Dashboard) */}
+      <PhoneQuickFilters filters={filters} setFilters={setFilters} />
+      {dealFiltersOn && (
+        <p className="text-xs text-slate-400 -mt-3 mb-4 px-1">
+          Deal filters show a payment when any deal it was applied to matches.
+        </p>
+      )}
 
       <div className="mb-5">
         <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">

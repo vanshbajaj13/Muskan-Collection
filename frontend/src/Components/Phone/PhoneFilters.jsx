@@ -9,12 +9,19 @@ import { usePhone } from "./PhoneContext";
  *   onChange      {fn}       called with updated filters object
  *   showSearch    {bool}     show free-text search box (deals only)
  *   compact       {bool}     render as a collapsible panel (dashboard/report)
+ *   showDates     {bool}     show the From / To date inputs (default true;
+ *                            Payments hides them — it has its own month strip)
+ *
+ * Tag filters (tags / excludeTags are arrays, tagMatch is "all" | "any",
+ * noTag is "" | "true") are edited in PhoneQuickFilters; this panel just
+ * counts them and shows them as removable chips.
  */
 const PhoneFilters = ({
   filters = {},
   onChange,
   showSearch = false,
   compact = false,
+  showDates = true,
 }) => {
   const { opts, tagLabels } = usePhone();
   const [open, setOpen] = useState(!compact);
@@ -22,6 +29,8 @@ const PhoneFilters = ({
   const set = (key, value) => onChange({ ...filters, [key]: value });
 
   const activeCount = Object.entries(filters).filter(([k, v]) => {
+    if (k === "tagMatch") return false; // only a mode, not a filter by itself
+    if (Array.isArray(v)) return v.length > 0;
     if (k === "search") return v && v.trim() !== "";
     if (k === "status") return v && v !== "all";
     if (k === "dateFrom" || k === "dateTo") return v && v !== "";
@@ -31,7 +40,9 @@ const PhoneFilters = ({
   const clearAll = () => {
     const cleared = {};
     Object.keys(filters).forEach((k) => {
-      if (k === "status") cleared[k] = "all";
+      if (Array.isArray(filters[k])) cleared[k] = [];
+      else if (k === "tagMatch") cleared[k] = "all";
+      else if (k === "status") cleared[k] = "all";
       else cleared[k] = k === "search" ? "" : "";
     });
     onChange(cleared);
@@ -93,6 +104,7 @@ const PhoneFilters = ({
             )}
 
             {/* ── Date From ── */}
+            {showDates && (
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
                 From Date
@@ -104,8 +116,10 @@ const PhoneFilters = ({
                 className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
               />
             </div>
+            )}
 
             {/* ── Date To ── */}
+            {showDates && (
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
                 To Date
@@ -117,6 +131,7 @@ const PhoneFilters = ({
                 className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
               />
             </div>
+            )}
 
             {/* ── Status (deals only) ── */}
             {"status" in filters && (
@@ -324,6 +339,32 @@ const PhoneFilters = ({
           {activeCount > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-3 pt-3 border-t border-slate-100">
               {Object.entries(filters).map(([key, value]) => {
+                if (key === "tagMatch") return null;
+                // Tag lists: one removable chip per colour
+                if (Array.isArray(value)) {
+                  return value.map((t) => (
+                    <span
+                      key={`${key}-${t}`}
+                      className="inline-flex items-center gap-1 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs px-2 py-0.5 rounded-full"
+                    >
+                      <span className="font-medium">
+                        {key === "excludeTags" ? "Hide tag" : "Has tag"}:
+                      </span>
+                      <span>{tagLabels?.[t] || "Unnamed tag"}</span>
+                      <button
+                        onClick={() =>
+                          set(
+                            key,
+                            value.filter((x) => x !== t),
+                          )
+                        }
+                        className="ml-0.5 hover:text-indigo-900"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ));
+                }
                 const isEmpty = !value || value === "all" || value === "";
                 if (isEmpty) return null;
                 const labels = {
@@ -343,6 +384,7 @@ const PhoneFilters = ({
                   purchaseBill: "Purchase Bill",
                   sellingBill: "Selling Bill",
                   tag: "Tag",
+                  noTag: "Tag",
                 };
                 const valueLabels = {
                   hasCashback: {
@@ -366,11 +408,13 @@ const PhoneFilters = ({
                   },
                 };
                 const displayValue =
-                  key === "tag"
-                    ? value === "none"
-                      ? "No tag"
-                      : tagLabels?.[value] || "Unnamed tag"
-                    : valueLabels[key]?.[value] ?? value;
+                  key === "noTag"
+                    ? "No tag"
+                    : key === "tag"
+                      ? value === "none"
+                        ? "No tag"
+                        : tagLabels?.[value] || "Unnamed tag"
+                      : valueLabels[key]?.[value] ?? value;
                 return (
                   <span
                     key={key}

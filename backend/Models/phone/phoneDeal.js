@@ -66,9 +66,16 @@ const phoneDealSchema = new mongoose.Schema(
     // ── Meta ───────────────────────────────────────────────────────
     notes: { type: String, default: "" },
 
-    // ── Tag ────────────────────────────────────────────────────────
-    // Optional colour tag. Only the colour key is stored; its meaning lives in
-    // PhoneTagLabel so renaming a meaning updates every deal instantly.
+    // ── Tags ───────────────────────────────────────────────────────
+    // Optional colour tags — a deal can carry any number of them. Only the
+    // colour keys are stored; their meaning lives in PhoneTagLabel so renaming
+    // a meaning updates every deal instantly.
+    tags: { type: [{ type: String, enum: TAG_COLORS }], default: [] },
+
+    // LEGACY single tag, from before deals could have several. Still read so
+    // old deals keep their tag (effective tags = `tags`, or [tagColor] when
+    // `tags` is empty), but new saves write `tags` and blank this field.
+    // `scripts/migratePhoneDealTags.js` moves old values across.
     tagColor: { type: String, default: "", enum: ["", ...TAG_COLORS] },
   },
   { timestamps: true }

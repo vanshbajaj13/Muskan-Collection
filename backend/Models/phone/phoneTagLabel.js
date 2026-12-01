@@ -8,6 +8,7 @@ const TAG_COLORS = [
   "yellow",
   "green",
   "blue",
+  "teal",
   "purple",
   "pink",
   "gray",
