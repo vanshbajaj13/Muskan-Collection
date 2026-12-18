@@ -176,8 +176,22 @@ const BulkSaleModal = ({ onClose, onDone }) => {
 
   const buildPayload = (d) => {
     const p = {};
-    if (soldTo.trim()) p.soldTo = soldTo.trim();
-    if (saleDate) p.saleDate = tsFromDate(saleDate);
+    // Billing follows the sale unless this deal's billing was set to
+    // something different on purpose (then it is left untouched).
+    const hasBillAmt =
+      d.billAmount !== null && d.billAmount !== undefined && d.billAmount !== "";
+    const billToLinked = !d.billedTo || d.billedTo === (d.soldTo || "");
+    const billDateLinked = !d.billDate || d.billDate === d.saleDate;
+    const billAmtLinked =
+      !hasBillAmt || Number(d.billAmount) === Number(d.sellingPrice);
+    if (soldTo.trim()) {
+      p.soldTo = soldTo.trim();
+      if (billToLinked) p.billedTo = p.soldTo;
+    }
+    if (saleDate) {
+      p.saleDate = tsFromDate(saleDate);
+      if (billDateLinked) p.billDate = p.saleDate;
+    }
     // Selling bill only applies to GST deals (same rule as the deal form)
     if (billUrl.trim() && d.withGST) p.sellingBillUrl = billUrl.trim();
     const total = totalFor(d);
@@ -188,10 +202,13 @@ const BulkSaleModal = ({ onClose, onDone }) => {
     const soldBuying = part(d.buyingPrice);
     if (total !== null) {
       p.sellingPrice = total;
+      if (billAmtLinked) p.billAmount = total;
       // Same behaviour as the deal form: suggest GST for a GST deal that has
       // no GST charge saved yet. A GST charge already saved is never touched.
       if (d.withGST && !(Number(d.gstCharge) > 0)) {
-        p.gstCharge = gstOnMargin(total - soldBuying);
+        p.gstCharge = gstOnMargin(
+          (billAmtLinked ? total : Number(d.billAmount)) - soldBuying,
+        );
       }
     }
     return p;

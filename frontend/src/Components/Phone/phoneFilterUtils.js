@@ -3,6 +3,17 @@ import {
   purchaseBillState,
   sellingBillState,
 } from "./PhoneBadges";
+import { billedToOf, billDiffersFromSale } from "./gstUtils";
+
+// ── Billing filters ─────────────────────────────────────────────────────────
+//   billedTo     party the bill was raised to (falls back to Sold To)
+//   billMismatch "yes" → billing differs from the sale, "no" → same as sale
+export const matchesBillingFilters = (d, filters) => {
+  if (filters.billedTo && billedToOf(d) !== filters.billedTo) return false;
+  if (filters.billMismatch === "yes" && !billDiffersFromSale(d)) return false;
+  if (filters.billMismatch === "no" && billDiffersFromSale(d)) return false;
+  return true;
+};
 
 /**
  * Shared deal-filter logic, so Deals, Dashboard and Payments all filter the
@@ -84,6 +95,7 @@ export const matchesDealFilters = (d, filters) => {
   if (filters.r1Status && d.r1Status !== filters.r1Status) return false;
   if (filters.r2Status && d.r2Status !== filters.r2Status) return false;
   if (!matchesBillFilters(d, filters)) return false;
+  if (!matchesBillingFilters(d, filters)) return false;
   if (!matchesTagFilters(d, filters)) return false;
   return true;
 };

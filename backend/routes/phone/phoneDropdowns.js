@@ -106,8 +106,13 @@ router.patch("/:id", protect, protectVansh, async (req, res) => {
       );
     }
 
-    // Renaming a buyer also renames the "party" on payments
+    // Renaming a buyer also renames the "party" on payments, and "Billed To"
+    // (billing parties share the Sold To list)
     if (type === "soldTo") {
+      await PhoneDeal.updateMany(
+        { billedTo: oldValue },
+        { $set: { billedTo: newValue.trim() } }
+      );
       const { PhonePayment } = require("../../Models/phone/phonePayment");
       await PhonePayment.updateMany(
         { party: oldValue },

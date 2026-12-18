@@ -237,6 +237,27 @@ const PhoneFilters = ({
               </div>
             )}
 
+            {/* ── Billed To (shares the Sold To list) ── */}
+            {"billedTo" in filters && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+                  Billed To
+                </label>
+                <select
+                  value={filters.billedTo || ""}
+                  onChange={(e) => set("billedTo", e.target.value)}
+                  className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white"
+                >
+                  <option value="">All Billed Parties</option>
+                  {opts("soldTo").map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* ── Credit Card ── */}
             {"creditCard" in filters && (
               <div>
@@ -376,6 +397,8 @@ const PhoneFilters = ({
                   account: "Account",
                   purchasedFrom: "From",
                   soldTo: "Sold To",
+                  billedTo: "Billed To",
+                  billMismatch: "Billing",
                   creditCard: "Card",
                   commissionTo: "Commission",
                   withGST: "GST",
@@ -395,6 +418,10 @@ const PhoneFilters = ({
                   hasCommission: { yes: "Has Commission", no: "No Commission" },
                   withGST: { true: "With GST", false: "Without GST" },
                   purchaseBill: { attached: "Attached", missing: "Missing" },
+                  billMismatch: {
+                    yes: "Billed ≠ Sold",
+                    no: "Billed same as Sold",
+                  },
                   sellingBill: {
                     attached: "Attached",
                     missing: "Missing",

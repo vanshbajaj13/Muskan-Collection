@@ -5,22 +5,53 @@ const { PhoneDeal } = require("../../Models/phone/phoneDeal");
 const protect = require("../../middlewares/authMiddleWare");
 const protectVansh = require("../../middlewares/phoneAuthMiddleware");
 
+// ── Date basis ────────────────────────────────────────────────────────────
+// Which date the from/to range (and month grouping) applies to:
+//   "purchase" (default) → purchaseDate
+//   "sale"               → saleDate            (unsold deals drop out)
+//   "bill"               → billDate, or saleDate when no bill date is set
+const DATE_BASES = ["purchase", "sale", "bill"];
+const normalizeBasis = (b) => (DATE_BASES.includes(b) ? b : "purchase");
+
+const dateOfDeal = (d, basis) => {
+  if (basis === "sale") return d.saleDate || null;
+  if (basis === "bill") return d.billDate || d.saleDate || null;
+  return d.purchaseDate || null;
+};
+
+const buildDateQuery = (from, to, basis) => {
+  if (!from && !to) return {};
+  const range = {};
+  if (from) range.$gte = parseInt(from);
+  if (to) range.$lte = parseInt(to);
+  if (basis === "sale") return { saleDate: range };
+  if (basis === "bill") {
+    return {
+      $or: [
+        { billDate: range },
+        // no bill date saved → fall back to the sale date
+        { billDate: null, saleDate: range },
+      ],
+    };
+  }
+  return { purchaseDate: range };
+};
+
+const sortByBasis = (deals, basis) =>
+  deals.sort((a, b) => (dateOfDeal(b, basis) || 0) - (dateOfDeal(a, basis) || 0));
+
 // ── GET all deals (with filters) ──────────────────────────────────────────
-// Query params: status, from, to, product, account
+// Query params: status, from, to, dateBasis, product, account
 router.get("/", protect, protectVansh, async (req, res) => {
   try {
     const { status, from, to, product, account } = req.query;
-    let query = {};
+    const basis = normalizeBasis(req.query.dateBasis);
+    let query = buildDateQuery(from, to, basis);
 
-    if (from || to) {
-      query.purchaseDate = {};
-      if (from) query.purchaseDate.$gte = parseInt(from);
-      if (to) query.purchaseDate.$lte = parseInt(to);
-    }
     if (product) query.product = { $regex: product, $options: "i" };
     if (account) query.purchaseAccount = { $regex: account, $options: "i" };
 
-    const deals = await PhoneDeal.find(query).sort({ purchaseDate: -1 });
+    const deals = sortByBasis(await PhoneDeal.find(query), basis);
 
     // Apply status filter after fetching (status is a virtual)
     let filtered = deals;
@@ -238,8 +269,8 @@ router.post("/meta/gst-filing", protect, protectVansh, async (req, res) => {
         skipped.push({ id, reason: "not a GST deal" });
         continue;
       }
-      if (returnType === "r1" && !deal.sellingPrice) {
-        skipped.push({ id, reason: "not sold yet" });
+      if (returnType === "r1" && !(deal.effectiveBillAmount > 0)) {
+        skipped.push({ id, reason: "not billed / sold yet" });
         continue;
       }
       await PhoneDeal.findByIdAndUpdate(
@@ -262,12 +293,8 @@ router.post("/meta/gst-filing", protect, protectVansh, async (req, res) => {
 router.get("/meta/stats", protect, protectVansh, async (req, res) => {
   try {
     const { from, to } = req.query;
-    let query = {};
-    if (from || to) {
-      query.purchaseDate = {};
-      if (from) query.purchaseDate.$gte = parseInt(from);
-      if (to) query.purchaseDate.$lte = parseInt(to);
-    }
+    const basis = normalizeBasis(req.query.dateBasis);
+    const query = buildDateQuery(from, to, basis);
 
     const deals = await PhoneDeal.find(query);
 
@@ -277,6 +304,7 @@ router.get("/meta/stats", protect, protectVansh, async (req, res) => {
       purchaseAccount: d.purchaseAccount,
       creditCard: d.creditCard,
       purchaseDate: d.purchaseDate,
+      basisDate: dateOfDeal(d, basis) || d.purchaseDate,
       buyingPrice: d.buyingPrice,
       effectiveSellingPrice: d.effectiveSellingPrice,
       grossProfit: d.grossProfit,
@@ -330,7 +358,7 @@ router.get("/meta/stats", protect, protectVansh, async (req, res) => {
     // Profit by month
     const profitByMonth = {};
     soldDeals.forEach((d) => {
-      const date = new Date(d.purchaseDate);
+      const date = new Date(d.basisDate);
       const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
       if (!profitByMonth[key])
         profitByMonth[key] = { gross: 0, net: 0, revenue: 0, count: 0 };
@@ -390,14 +418,11 @@ router.get("/meta/stats", protect, protectVansh, async (req, res) => {
 router.get("/meta/export", protect, protectVansh, async (req, res) => {
   try {
     const { from, to } = req.query;
-    let query = {};
-    if (from || to) {
-      query.purchaseDate = {};
-      if (from) query.purchaseDate.$gte = parseInt(from);
-      if (to) query.purchaseDate.$lte = parseInt(to);
-    }
-
-    const deals = await PhoneDeal.find(query).sort({ purchaseDate: -1 });
+    const basis = normalizeBasis(req.query.dateBasis);
+    const deals = sortByBasis(
+      await PhoneDeal.find(buildDateQuery(from, to, basis)),
+      basis,
+    );
 
     const headers = [
       "Purchase Date",
@@ -416,6 +441,9 @@ router.get("/meta/export", protect, protectVansh, async (req, res) => {
       "Sold To",
       "Selling Price",
       "Sale Date",
+      "Billed To",
+      "Bill Amount",
+      "Bill Date",
       "Total Payments Received",
       "Payment Pending",
       "Gross Profit",
@@ -445,6 +473,11 @@ router.get("/meta/export", protect, protectVansh, async (req, res) => {
       d.soldTo || "",
       d.sellingPrice || "",
       d.saleDate ? new Date(d.saleDate).toLocaleDateString("en-IN") : "",
+      d.effectiveBilledTo || "",
+      d.effectiveBillAmount ?? "",
+      d.effectiveBillDate
+        ? new Date(d.effectiveBillDate).toLocaleDateString("en-IN")
+        : "",
       d.totalPaymentsReceived,
       d.paymentPending,
       d.grossProfit !== null ? d.grossProfit : "",

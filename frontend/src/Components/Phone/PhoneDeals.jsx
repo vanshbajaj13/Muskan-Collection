@@ -7,7 +7,14 @@ import PhoneQuickFilters from "./PhoneQuickFilters";
 import GstFilingModal from "./GstFilingModal";
 import { Modal, Btn, Toast, FullScreenSpinner } from "./PhoneUI";
 import BulkSaleModal from "./BulkSaleModal";
-import { matchesBillFilters, matchesTagFilters, TAG_FILTER_DEFAULTS } from "./phoneFilterUtils";
+import {
+  matchesBillFilters,
+  matchesBillingFilters,
+  matchesTagFilters,
+  TAG_FILTER_DEFAULTS,
+} from "./phoneFilterUtils";
+import DateBasisToggle from "./DateBasisToggle";
+import { dateOfBasis, billedToOf, DATE_BASES } from "./gstUtils";
 
 const _now = new Date();
 const _defaultFrom = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-01`;
@@ -23,6 +30,8 @@ const INITIAL_FILTERS = {
   account: "",
   purchasedFrom: "",
   soldTo: "",
+  billedTo: "",
+  billMismatch: "",
   creditCard: "",
   commissionTo: "",
   withGST: "",
@@ -50,18 +59,22 @@ const MONTH_NAMES = [
   "Dec",
 ];
 
-// ── Group deals by purchaseDate ────────────────────────────────────────────
-function groupByDate(deals) {
+// ── Group deals by the selected date basis (purchase / sale / bill) ────────
+function groupByDate(deals, basis = "purchase") {
   const map = {};
   deals.forEach((d) => {
-    const ts = d.purchaseDate;
+    const ts = dateOfBasis(d, basis);
     const label = ts
       ? new Date(ts).toLocaleDateString("en-IN", {
           day: "2-digit",
           month: "short",
           year: "numeric",
         })
-      : "Unknown Date";
+      : basis === "purchase"
+        ? "Unknown Date"
+        : basis === "sale"
+          ? "Not sold yet"
+          : "Not billed yet";
     if (!map[label]) map[label] = { label, ts: ts || 0, deals: [] };
     map[label].deals.push(d);
   });
@@ -177,6 +190,8 @@ const PhoneDeals = () => {
     updateDeal,
     deleteDeal,
     formatCurrency,
+    dateBasis,
+    setDateBasis,
   } = usePhone();
 
   const [deals, setDeals] = useState([]);
@@ -200,10 +215,15 @@ const PhoneDeals = () => {
     setTimeout(() => setToast(null), 3500);
   };
 
+  // Latest date basis, read inside fetchDeals so every refresh call
+  // (after add / edit / delete) uses the basis currently selected.
+  const basisRef = React.useRef(dateBasis);
+  basisRef.current = dateBasis;
+
   const fetchDeals = useCallback(async (dateFrom, dateTo) => {
     setLoading(true);
     try {
-      const params = {};
+      const params = { dateBasis: basisRef.current };
       if (dateFrom) params.from = new Date(dateFrom).getTime();
       if (dateTo) params.to = new Date(dateTo).setHours(23, 59, 59, 999);
       const data = await getDeals(params);
@@ -219,7 +239,7 @@ const PhoneDeals = () => {
   useEffect(() => {
     fetchDeals(filters.dateFrom, filters.dateTo);
     // eslint-disable-next-line
-  }, [filters.dateFrom, filters.dateTo]); // fetchDeals is now stable
+  }, [filters.dateFrom, filters.dateTo, dateBasis]); // fetchDeals is now stable
 
   const handleCreate = async (payload) => {
     setSaving(true);
@@ -299,6 +319,7 @@ const PhoneDeals = () => {
         d.purchaseAccount?.toLowerCase().includes(q) ||
         d.purchasedFrom?.toLowerCase().includes(q) ||
         d.soldTo?.toLowerCase().includes(q) ||
+        billedToOf(d).toLowerCase().includes(q) ||
         d.notes?.toLowerCase().includes(q) ||
         d.creditCard?.toLowerCase().includes(q) ||
         d.commissionTo?.toLowerCase().includes(q);
@@ -334,6 +355,7 @@ const PhoneDeals = () => {
     if (filters.r1Status && d.r1Status !== filters.r1Status) return false;
     if (filters.r2Status && d.r2Status !== filters.r2Status) return false;
     if (!matchesBillFilters(d, filters)) return false;
+    if (!matchesBillingFilters(d, filters)) return false;
     if (!matchesTagFilters(d, filters)) return false;
     return true;
   });
@@ -349,7 +371,10 @@ const PhoneDeals = () => {
     { buying: 0, net: 0, gross: 0, pending: 0 },
   );
 
-  const dateGroups = groupByDate(visible);
+  const dateGroups = groupByDate(visible, dateBasis);
+  const basisLabel = (
+    DATE_BASES.find((b) => b.key === dateBasis) || DATE_BASES[0]
+  ).label.toLowerCase();
 
   return (
     <div className="relative">
@@ -411,7 +436,8 @@ const PhoneDeals = () => {
           <h2 className="text-xl font-bold text-slate-800">Phone Deals</h2>
           <p className="text-sm text-slate-400">
             {visible.length} deal{visible.length !== 1 ? "s" : ""} ·{" "}
-            {dateGroups.length} day{dateGroups.length !== 1 ? "s" : ""}
+            {dateGroups.length} day{dateGroups.length !== 1 ? "s" : ""} · by{" "}
+            {basisLabel}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -440,6 +466,9 @@ const PhoneDeals = () => {
         showSearch={true}
         compact={true}
       />
+
+      {/* Which date the month strip filters on */}
+      <DateBasisToggle value={dateBasis} onChange={setDateBasis} />
 
       {/* Month / Year quick-select strip */}
       <div className="bg-white border border-slate-200 rounded-xl mb-4 overflow-hidden">

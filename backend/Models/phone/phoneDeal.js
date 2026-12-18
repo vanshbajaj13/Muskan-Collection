@@ -60,6 +60,16 @@ const phoneDealSchema = new mongoose.Schema(
     r2Filed: { type: Boolean, default: false },             // GST R2 filed (selling side), GST deals only
     r2FiledDate: { type: Number, default: null },
 
+    // ── Billing Info ───────────────────────────────────────────────
+    // Who the GST invoice was actually raised to, on which date and for how
+    // much. Defaults to the sale values (the form pre-fills them), but can
+    // differ — e.g. sold to Vaibhav but billed to his shop on another date.
+    // Empty / null means "same as sale" (older deals have no billing data),
+    // so always read them through the effectiveBill* virtuals below.
+    billedTo: { type: String, default: "" },
+    billAmount: { type: Number, default: null },           // total for all units, like sellingPrice
+    billDate: { type: Number, default: null },             // timestamp
+
     // ── Payments ───────────────────────────────────────────────────
     payments: [paymentSchema],                             // multiple payment transactions
 
@@ -151,13 +161,25 @@ phoneDealSchema.virtual("netProfit").get(function () {
   return gross - (this.commissionAmount || 0) - (this.gstCharge || 0);
 });
 
+// ── Virtuals: effective billing (falls back to the sale values) ──────
+phoneDealSchema.virtual("effectiveBilledTo").get(function () {
+  return (this.billedTo || "").trim() || this.soldTo || "";
+});
+phoneDealSchema.virtual("effectiveBillAmount").get(function () {
+  if (this.billAmount !== null && this.billAmount !== undefined) return this.billAmount;
+  return this.sellingPrice ?? null;
+});
+phoneDealSchema.virtual("effectiveBillDate").get(function () {
+  return this.billDate || this.saleDate || null;
+});
+
 // ── Virtual: R1 status (GST filing on selling side) ─────────────────
-// "not_applicable" → deal is not withGST, or not sold yet
-// "pending"        → withGST, sold, but not yet filed
-// "filed"          → withGST, sold, and filed
+// "not_applicable" → deal is not withGST, or not billed/sold yet
+// "pending"        → withGST, billed, but not yet filed
+// "filed"          → withGST, billed, and filed
 phoneDealSchema.virtual("r1Status").get(function () {   // R1 = SALES
   if (!this.withGST) return "not_applicable";
-  if (!this.sellingPrice) return "not_applicable";
+  if (!(this.effectiveBillAmount > 0)) return "not_applicable";
   return this.r2Filed ? "filed" : "pending";
 });
 

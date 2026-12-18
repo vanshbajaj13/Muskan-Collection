@@ -42,6 +42,8 @@ const INITIAL_FILTERS = {
   account: "",
   purchasedFrom: "",
   soldTo: "",
+  billedTo: "",
+  billMismatch: "",
   creditCard: "",
   commissionTo: "",
   withGST: "",

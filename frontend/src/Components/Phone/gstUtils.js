@@ -37,12 +37,52 @@ export const gstOnMargin = (margin) => {
 export const GST_METHOD_LABEL =
   GST_METHOD === "margin" ? "18% of margin" : "18/118 of margin";
 
-export const isSoldGstDeal = (d) =>
-  !!d && !!d.withGST && Number(d.sellingPrice) > 0;
+// ── Billing (GST invoice) values ────────────────────────────────────────────
+// A deal can be SOLD to one person but BILLED to another, on another date and
+// for another amount. Empty billing fields mean "same as the sale", so always
+// read billing through these helpers. GST is calculated on the BILL.
+export const billedToOf = (d) =>
+  ((d && d.billedTo) || "").trim() || (d && d.soldTo) || "";
 
-// Real margin on the deal (can be negative if sold at a loss)
+export const billAmountOf = (d) => {
+  if (!d) return null;
+  if (d.billAmount !== null && d.billAmount !== undefined && d.billAmount !== "")
+    return Number(d.billAmount);
+  return d.sellingPrice !== null && d.sellingPrice !== undefined
+    ? Number(d.sellingPrice)
+    : null;
+};
+
+export const billDateOf = (d) => (d && (d.billDate || d.saleDate)) || null;
+
+// True when any billing value differs from the sale value
+export const billDiffersFromSale = (d) =>
+  !!d &&
+  (billedToOf(d) !== (d.soldTo || "") ||
+    (billAmountOf(d) ?? null) !== (d.sellingPrice ?? null) ||
+    (billDateOf(d) || null) !== (d.saleDate || null));
+
+// ── Date basis (which date the month / range filters use) ───────────────────
+export const DATE_BASES = [
+  { key: "purchase", label: "Purchase Date", short: "Bought" },
+  { key: "sale", label: "Sold Date", short: "Sold" },
+  { key: "bill", label: "Bill Date", short: "Billed" },
+];
+
+export const dateOfBasis = (d, basis) => {
+  if (!d) return null;
+  if (basis === "sale") return d.saleDate || null;
+  if (basis === "bill") return billDateOf(d);
+  return d.purchaseDate || null;
+};
+
+export const isSoldGstDeal = (d) =>
+  !!d && !!d.withGST && Number(billAmountOf(d)) > 0;
+
+// Real margin on the deal (can be negative if billed at a loss) — uses the
+// BILL amount, since that is what the GST return is filed on.
 export const realMargin = (d) =>
-  isSoldGstDeal(d) ? Number(d.sellingPrice) - (Number(d.buyingPrice) || 0) : 0;
+  isSoldGstDeal(d) ? Number(billAmountOf(d)) - (Number(d.buyingPrice) || 0) : 0;
 
 export const idealGst = (d) =>
   isSoldGstDeal(d) ? gstOnMargin(realMargin(d)) : 0;
@@ -63,8 +103,10 @@ export const summarizeGst = (deals = []) => {
         id: d._id,
         product: d.product,
         soldTo: d.soldTo,
+        billedTo: billedToOf(d),
         buyingPrice: Number(d.buyingPrice) || 0,
         sellingPrice: Number(d.sellingPrice) || 0,
+        billAmount: Number(billAmountOf(d)) || 0,
         margin,
         ideal,
         actual,

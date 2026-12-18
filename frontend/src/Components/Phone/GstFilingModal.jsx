@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { usePhone } from "./PhoneContext";
 import { Modal, Btn, Spinner, ConfirmModal } from "./PhoneUI";
-import { GST_RATE } from "./gstUtils";
+import {
+  GST_RATE,
+  DATE_BASES,
+  dateOfBasis,
+  billAmountOf,
+  billedToOf,
+} from "./gstUtils";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Monthly GST filing helper.
@@ -10,8 +16,11 @@ import { GST_RATE } from "./gstUtils";
 // you pick a return + month and mark all matching GST deals as Filed in one go
 // (or flip a month back to Pending if something was marked by mistake).
 //
-//   R1  → SALES      matched on sale date     (GST deals sold in that month)
-//   R3B → PURCHASES  matched on purchase date (GST deals bought in that month)
+//   R1  → SALES      matched on BILL date by default (GST deals billed in
+//                    that month), valued at the bill amount
+//   R3B → PURCHASES  matched on purchase date by default
+//
+// The "Match on" capsules switch either return to purchase / sold / bill date.
 //
 // Note: legacy field names are kept — R1 (sales) is stored in r2Filed /
 // r2FiledDate and R3B (purchases) in r1Filed / r1FiledDate — so no data had
@@ -27,18 +36,16 @@ const RETURNS = {
   r1: {
     label: "R1",
     fileKey: "r2Filed",
-    dateOf: (d) => d.saleDate || d.purchaseDate,
-    dateLabel: "Sold",
-    amountOf: (d) => d.sellingPrice,
-    partyOf: (d) => d.soldTo,
-    valueLabel: "Total sales value (incl. GST)",
+    defaultBasis: "bill",
+    amountOf: (d) => billAmountOf(d),
+    partyOf: (d) => billedToOf(d),
+    valueLabel: "Total billed value (incl. GST)",
     taxableLabel: "Expected R1 value (excl. GST)",
   },
   r3b: {
     label: "R3B",
     fileKey: "r1Filed",
-    dateOf: (d) => d.purchaseDate,
-    dateLabel: "Bought",
+    defaultBasis: "purchase",
     amountOf: (d) => d.buyingPrice,
     partyOf: (d) => d.purchasedFrom,
     valueLabel: "Total purchase value (incl. GST)",
@@ -86,7 +93,14 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   const [error, setError] = useState(null);
   const [confirming, setConfirming] = useState(false); // typed-CONFIRM step
 
-  const [returnType, setReturnType] = useState(initialReturn);
+  const [returnType, setReturnTypeState] = useState(initialReturn);
+  // Which date decides the month: bill date for R1, purchase date for R3B
+  // by default — switchable to any of purchase / sold / bill.
+  const [basis, setBasis] = useState(RETURNS[initialReturn].defaultBasis);
+  const setReturnType = (rt) => {
+    setReturnTypeState(rt);
+    setBasis(RETURNS[rt].defaultBasis);
+  };
   const [mode, setMode] = useState("filed"); // "filed" | "pending"
   const [year, setYear] = useState(prev.getFullYear());
   const [month, setMonth] = useState(prev.getMonth()); // 0-based
@@ -113,17 +127,25 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   }, []);
 
   const cfg = RETURNS[returnType];
+  const basisCfg = DATE_BASES.find((b) => b.key === basis) || DATE_BASES[0];
+  // Date used for this deal. R1 falls back to the purchase date for a billed
+  // deal with no sale/bill date (same as before); otherwise no date = skipped.
+  const dateOf = (d) =>
+    dateOfBasis(d, basis) || (returnType === "r1" ? d.purchaseDate : null);
   const monthStart = new Date(year, month, 1).getTime();
   const monthEnd = new Date(year, month + 1, 1).getTime(); // exclusive
 
   const candidates = useMemo(() => {
     const c = RETURNS[returnType];
+    const tsOf = (d) =>
+      dateOfBasis(d, basis) || (returnType === "r1" ? d.purchaseDate : null);
     return deals
       .filter((d) => {
         if (!d.withGST) return false;
-        if (returnType === "r1" && !(d.sellingPrice > 0)) return false;
+        if (returnType === "r1" && !(billAmountOf(d) > 0)) return false;
         const isFiled = !!d[c.fileKey];
-        const ts = c.dateOf(d) || 0;
+        const ts = tsOf(d);
+        if (!ts) return false; // no date on the chosen basis (e.g. unsold)
         if (mode === "filed") {
           if (isFiled) return false;
           return ts < monthEnd && (includeOlder || ts >= monthStart);
@@ -132,8 +154,8 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
         if (!isFiled) return false;
         return ts >= monthStart && ts < monthEnd;
       })
-      .sort((a, b) => (c.dateOf(a) || 0) - (c.dateOf(b) || 0));
-  }, [deals, returnType, mode, includeOlder, monthStart, monthEnd]);
+      .sort((a, b) => (tsOf(a) || 0) - (tsOf(b) || 0));
+  }, [deals, returnType, basis, mode, includeOlder, monthStart, monthEnd]);
 
   // Whenever the list changes, start with everything ticked
   useEffect(() => {
@@ -219,6 +241,21 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
           />
         </div>
 
+        {/* Which date decides the month */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-slate-400 font-medium">Match on</span>
+          <Segmented
+            value={basis}
+            onChange={setBasis}
+            options={DATE_BASES.map((b) => ({
+              key: b.key,
+              label:
+                b.label +
+                (b.key === cfg.defaultBasis ? " (default)" : ""),
+            }))}
+          />
+        </div>
+
         {/* Month */}
         <div className="flex flex-wrap items-end gap-3">
           <div>
@@ -279,8 +316,9 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
 
         <p className="text-xs text-slate-400">
           {cfg.label} ({returnType === "r1" ? "sales" : "purchases"}) is matched on{" "}
-          {returnType === "r1" ? "sale" : "purchase"}{" "}
-          date.{" "}
+          {basisCfg.label.toLowerCase()}
+          {basis === "bill" ? " (sale date if no bill date)" : ""}.{" "}
+          {returnType === "r1" ? "Amounts are bill amounts. " : ""}
           {mode === "filed"
             ? `Showing pending ${cfg.label} deals up to the end of ${monthLabel}.`
             : `Showing ${cfg.label} deals marked filed in ${monthLabel}.`}
@@ -323,7 +361,7 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
               </p>
             ) : (
               candidates.map((d) => {
-                const ts = cfg.dateOf(d) || 0;
+                const ts = dateOf(d) || 0;
                 const older = mode === "filed" && ts < monthStart;
                 return (
                   <label
@@ -341,8 +379,12 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
                         {d.product}
                       </p>
                       <p className="text-xs text-slate-400 truncate">
-                        {cfg.dateLabel} {formatDate(ts)}
+                        {basisCfg.short} {formatDate(ts)}
                         {cfg.partyOf(d) ? ` · ${cfg.partyOf(d)}` : ""}
+                        {returnType === "r1" &&
+                          d.soldTo &&
+                          d.soldTo !== cfg.partyOf(d) &&
+                          ` (sold to ${d.soldTo})`}
                         {older && (
                           <span className="ml-2 text-amber-600 font-semibold">
                             older

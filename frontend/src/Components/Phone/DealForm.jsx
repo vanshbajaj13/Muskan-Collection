@@ -33,8 +33,15 @@ const EMPTY = {
   sellingBillUrl: "",
   r2Filed: false,
   r2FiledDate: "",
+  // Billing (GST invoice) — mirrors the sale values until changed
+  billedTo: "",
+  billAmount: "", // per-unit in the form; saved as total (unit x quantity)
+  billDate: "",
   notes: "",
 };
+
+// Which billing fields still follow the sale fields automatically
+const ALL_LINKED = { to: true, amount: true, date: true };
 
 const DealForm = ({ initial, onSave, onCancel, loading }) => {
   const { opts, tsFromDate, dateFromTs, addDropdown } = usePhone();
@@ -47,6 +54,10 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
   // Starts true (auto) for new deals; for an existing deal with a stored
   // gstCharge we treat it as user-chosen so we don't silently overwrite it.
   const [gstManuallyEdited, setGstManuallyEdited] = useState(false);
+  // Billing defaults to the sale (Billed To = Sold To, Bill Date = Sale Date,
+  // Bill Amount = Selling Price). A field stops following the sale as soon
+  // as it is edited by hand, until "Same as sale" is pressed.
+  const [billLink, setBillLink] = useState(ALL_LINKED);
 
   useEffect(() => {
     if (initial && !initializedRef.current) {
@@ -79,12 +90,31 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
         r2Filed: initial.r2Filed || false,
         commissionAmount: initial.commissionAmount || "",
         sellingPrice: unit(initial.sellingPrice),
+        billedTo: initial.billedTo || "",
+        billAmount: unit(initial.billAmount),
+        billDate: dateFromTs(initial.billDate),
+      });
+      // A billing field that is empty or equal to the sale value keeps
+      // following the sale; anything different was set on purpose.
+      const hasBillAmt =
+        initial.billAmount !== null &&
+        initial.billAmount !== undefined &&
+        initial.billAmount !== "";
+      setBillLink({
+        to: !initial.billedTo || initial.billedTo === (initial.soldTo || ""),
+        amount:
+          !hasBillAmt ||
+          Number(initial.billAmount) === Number(initial.sellingPrice),
+        date: !initial.billDate || initial.billDate === initial.saleDate,
       });
       setShowSaleFields(
         !!(
           initial.soldTo ||
           initial.sellingPrice ||
           initial.saleDate ||
+          initial.billedTo ||
+          initial.billDate ||
+          hasBillAmt ||
           (initial.sellingBillUrl || "").trim()
         ),
       );
@@ -96,12 +126,39 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
+  // Keep linked billing fields in step with the sale fields
+  useEffect(() => {
+    setForm((f) => {
+      const next = { ...f };
+      if (billLink.to) next.billedTo = f.soldTo;
+      if (billLink.amount) next.billAmount = f.sellingPrice;
+      if (billLink.date) next.billDate = f.saleDate;
+      return next.billedTo === f.billedTo &&
+        next.billAmount === f.billAmount &&
+        next.billDate === f.billDate
+        ? f
+        : next;
+    });
+  }, [form.soldTo, form.sellingPrice, form.saleDate, billLink]);
+
+  // Editing a billing field by hand unlinks just that field
+  const setBill = (field, linkKey, value) => {
+    setBillLink((l) => (l[linkKey] ? { ...l, [linkKey]: false } : l));
+    set(field, value);
+  };
+  const billAllLinked = billLink.to && billLink.amount && billLink.date;
+
   // Quantity-aware totals (prices in the form are per unit)
   const qty = Math.max(1, parseInt(form.quantity, 10) || 1);
   const buyUnit = parseFloat(form.buyingPrice) || 0;
   const buyTotal = round2(buyUnit * qty);
   const sellUnit = form.sellingPrice !== "" ? parseFloat(form.sellingPrice) : NaN;
   const sellTotal = Number.isNaN(sellUnit) ? null : round2(sellUnit * qty);
+  const billUnit =
+    form.billAmount !== "" && form.billAmount !== null && form.billAmount !== undefined
+      ? parseFloat(form.billAmount)
+      : NaN;
+  const billTotal = Number.isNaN(billUnit) ? null : round2(billUnit * qty);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -128,6 +185,9 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
       r2Filed: form.withGST ? form.r2Filed : false,
       commissionAmount: parseFloat(form.commissionAmount) || 0,
       sellingPrice: sellTotal,
+      billedTo: (form.billedTo || "").trim(),
+      billAmount: billTotal,
+      billDate: form.billDate ? tsFromDate(form.billDate) : null,
     };
     if (initial) {
       setPendingPayload(payload);
@@ -142,9 +202,12 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
   const grossProfit =
     sellTotal !== null && sellTotal > 0 ? sellTotal - effectiveCost : null;
 
+  // GST is filed on the BILL, so the suggestion uses the bill amount
+  // (which equals the selling price unless billing was changed).
+  const gstBase = billTotal !== null ? billTotal : sellTotal;
   const suggestedGstCharge =
-    form.withGST && sellTotal > 0 && buyTotal > 0
-      ? gstOnMargin(sellTotal - buyTotal)
+    form.withGST && gstBase > 0 && buyTotal > 0
+      ? gstOnMargin(gstBase - buyTotal)
       : 0;
 
   // Keep the GST charge box in sync with the suggested GST (see gstUtils) as the
@@ -480,7 +543,7 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
                 label="GST Charge (₹)"
                 hint={
                   grossProfit !== null
-                    ? `${GST_METHOD_LABEL} (selling − buying) ≈ ₹${suggestedGstCharge.toLocaleString("en-IN")}`
+                    ? `${GST_METHOD_LABEL} (bill amount − buying) ≈ ₹${suggestedGstCharge.toLocaleString("en-IN")}`
                     : `${GST_METHOD_LABEL}, once sold`
                 }
               >
@@ -616,6 +679,80 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
                     />
                   </div>
                 </label>
+              </div>
+            </div>
+          )}
+
+          {/* ── Billing (GST invoice) ───────────────────────────────── */}
+          {showSaleFields && (
+            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/60 px-4 py-3">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-widest text-indigo-500">
+                    Billing
+                  </p>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {billAllLinked
+                      ? "Same as sale — change any field if the bill went to someone else, on another date or amount."
+                      : "Billing differs from the sale. GST uses the bill."}
+                  </p>
+                </div>
+                {!billAllLinked && (
+                  <Btn
+                    type="button"
+                    variant="secondary"
+                    className="text-xs h-fit shrink-0 ml-3"
+                    onClick={() => setBillLink(ALL_LINKED)}
+                  >
+                    Same as sale
+                  </Btn>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field
+                  label="Billed To"
+                  hint={billLink.to ? "Same as Sold To" : "Custom"}
+                >
+                  <ComboBox
+                    value={form.billedTo}
+                    onChange={(v) => setBill("billedTo", "to", v)}
+                    options={opts("soldTo")}
+                    onAddNew={async (v) => {
+                      setBill("billedTo", "to", v);
+                      await addDropdown("soldTo", v);
+                    }}
+                    placeholder="Type or select…"
+                  />
+                </Field>
+                <Field
+                  label="Bill Date"
+                  hint={billLink.date ? "Same as Sale Date" : "Custom"}
+                >
+                  <Input
+                    type="date"
+                    value={form.billDate}
+                    onChange={(e) => setBill("billDate", "date", e.target.value)}
+                  />
+                </Field>
+                <Field
+                  label={qty > 1 ? "Bill Amount per unit (₹)" : "Bill Amount (₹)"}
+                  hint={
+                    qty > 1 && billTotal !== null
+                      ? `Total for ${qty}: ₹${billTotal.toLocaleString("en-IN")}${billLink.amount ? " · same as selling" : ""}`
+                      : billLink.amount
+                        ? "Same as Selling Price"
+                        : "Custom"
+                  }
+                >
+                  <Input
+                    type="number"
+                    min="0"
+                    placeholder="e.g. 78000"
+                    value={form.billAmount}
+                    onChange={(e) => setBill("billAmount", "amount", e.target.value)}
+                    onWheel={(e) => e.target.blur()}
+                  />
+                </Field>
               </div>
             </div>
           )}

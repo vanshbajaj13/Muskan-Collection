@@ -91,6 +91,12 @@ const sellingBillCapsules = [
   { key: "not_applicable", label: "N/A", color: "gray" },
 ];
 
+const billingCapsules = [
+  { key: "", label: "All Billing", color: "slate" },
+  { key: "yes", label: "Billed ≠ Sold", color: "amber" },
+  { key: "no", label: "Billed Same as Sold", color: "emerald" },
+];
+
 const find = (list, key) => list.find((c) => c.key === key);
 
 const RowLabel = ({ children }) => (
@@ -257,6 +263,19 @@ const PhoneQuickFilters = ({ filters, setFilters }) => {
                   "All Selling Bills"}
               </Capsule>
 
+              {"billMismatch" in filters && (
+                <Capsule
+                  active={true}
+                  activeColor={
+                    find(billingCapsules, filters.billMismatch)?.color ||
+                    "slate"
+                  }
+                >
+                  {find(billingCapsules, filters.billMismatch)?.label ||
+                    "All Billing"}
+                </Capsule>
+              )}
+
               <Capsule
                 active={true}
                 activeColor={anyTagFilter ? "indigo" : "slate"}
@@ -330,6 +349,15 @@ const PhoneQuickFilters = ({ filters, setFilters }) => {
             setFilters={setFilters}
             fallbackKey="all-sbill"
           />
+          {"billMismatch" in filters && (
+            <Row
+              list={billingCapsules}
+              value={filters.billMismatch}
+              field="billMismatch"
+              setFilters={setFilters}
+              fallbackKey="all-billing"
+            />
+          )}
 
           {/* Tags to include: tap several to combine them */}
           <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">

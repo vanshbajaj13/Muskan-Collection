@@ -76,6 +76,26 @@ export const PhoneProvider = ({ children }) => {
   const [loadingDropdowns, setLoadingDropdowns] = useState(false);
   const [tagLabels, setTagLabels] = useState({}); // { red: "Urgent", ... }
 
+  // Which date the Deals / Dashboard month filters use:
+  // "purchase" (default) | "sale" | "bill". Shared by both tabs and
+  // remembered on this device.
+  const [dateBasis, setDateBasisState] = useState(() => {
+    try {
+      const v = window.localStorage.getItem("phoneDateBasis");
+      return ["purchase", "sale", "bill"].includes(v) ? v : "purchase";
+    } catch {
+      return "purchase";
+    }
+  });
+  const setDateBasis = (v) => {
+    setDateBasisState(v);
+    try {
+      window.localStorage.setItem("phoneDateBasis", v);
+    } catch {
+      /* storage unavailable — keep in memory only */
+    }
+  };
+
   const token = () => {
     const info = window.localStorage.getItem("userInfo");
     return info ? JSON.parse(info).token : "";
@@ -314,6 +334,7 @@ export const PhoneProvider = ({ children }) => {
       value={{
         dropdowns, loadingDropdowns, fetchDropdowns, opts,
         tagLabels, saveTagLabel,
+        dateBasis, setDateBasis,
         getDeals, createDeal, updateDeal, deleteDeal,
         addPayment, removePayment, getDealStats, setGstFiling,
         getPayments, getEligibleDeals, createPaymentReceipt,updatePaymentReceipt, deletePaymentReceipt,

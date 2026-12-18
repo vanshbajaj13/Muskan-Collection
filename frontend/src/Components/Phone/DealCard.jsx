@@ -10,7 +10,15 @@ import {
   ConfirmModal,
   Toast,
 } from "./PhoneUI";
-import { idealGst, GST_METHOD_LABEL } from "./gstUtils";
+import {
+  idealGst,
+  GST_METHOD_LABEL,
+  isSoldGstDeal,
+  billedToOf,
+  billAmountOf,
+  billDateOf,
+  billDiffersFromSale,
+} from "./gstUtils";
 import {
   PAYMENT_METHODS,
   methodStyle,
@@ -460,6 +468,32 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                 )}
                 <Row label="Sold To" value={deal.soldTo || "—"} />
                 <Row label="Sale Date" value={formatDate(deal.saleDate)} />
+                {(billAmountOf(deal) || billedToOf(deal) || billDateOf(deal)) && (
+                  <>
+                    <Row
+                      label="Billed To"
+                      value={
+                        <span>
+                          {billedToOf(deal) || "—"}
+                          {billDiffersFromSale(deal) && (
+                            <span className="ml-1.5 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                              differs from sale
+                            </span>
+                          )}
+                        </span>
+                      }
+                    />
+                    <Row label="Bill Date" value={formatDate(billDateOf(deal))} />
+                    <Row
+                      label="Bill Amount"
+                      value={
+                        billAmountOf(deal) !== null
+                          ? formatCurrency(billAmountOf(deal))
+                          : "—"
+                      }
+                    />
+                  </>
+                )}
                 {deal.withGST && (
                   <Row
                     label="Selling Bill"
@@ -479,7 +513,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                     }
                   />
                 )}
-                {deal.withGST && deal.sellingPrice && (
+                {isSoldGstDeal(deal) && (
                   <Row
                     label="R1 Filed"
                     value={
@@ -633,8 +667,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                     )}
 
                     {/* How the GST actually paid compares with a straight 18% */}
-                    {deal.withGST &&
-                      deal.sellingPrice > 0 &&
+                    {isSoldGstDeal(deal) &&
                       idealGst(deal) !== (deal.gstCharge || 0) && (
                         <p className="text-xs text-slate-400 text-right -mt-0.5 pb-1">
                           Ideal GST ({GST_METHOD_LABEL}) would be{" "}

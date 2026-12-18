@@ -7,11 +7,13 @@ import PhoneQuickFilters from "./PhoneQuickFilters";
 import { FullScreenSpinner, Toast } from "./PhoneUI";
 import {
   matchesBillFilters,
+  matchesBillingFilters,
   matchesTagFilters,
   TAG_FILTER_DEFAULTS,
 } from "./phoneFilterUtils";
+import DateBasisToggle from "./DateBasisToggle";
 import GstFilingModal from "./GstFilingModal";
-import { summarizeGst, GST_METHOD_LABEL } from "./gstUtils";
+import { summarizeGst, GST_METHOD_LABEL, dateOfBasis } from "./gstUtils";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 const INR = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
@@ -68,6 +70,8 @@ const INITIAL_FILTERS = {
   account: "",
   purchasedFrom: "",
   soldTo: "",
+  billedTo: "",
+  billMismatch: "",
   creditCard: "",
   commissionTo: "",
   withGST: "",
@@ -111,7 +115,7 @@ const Section = ({ title, children, height = "h-72" }) => (
 
 // ── Main Dashboard ─────────────────────────────────────────────────────────
 const PhoneDashboard = () => {
-  const { getDealStats } = usePhone();
+  const { getDealStats, dateBasis, setDateBasis } = usePhone();
 
   const [allDealsStats, setAllDealsStats] = useState(null); // raw stats from server
   const [stats, setStats] = useState(null); // filtered stats
@@ -147,12 +151,12 @@ const PhoneDashboard = () => {
 
   // Build query params from date filters only (server-side date range)
   const buildParams = useCallback(() => {
-    const p = {};
+    const p = { dateBasis };
     if (filters.dateFrom) p.from = new Date(filters.dateFrom).getTime();
     if (filters.dateTo)
       p.to = new Date(filters.dateTo).setHours(23, 59, 59, 999);
     return p;
-  }, [filters.dateFrom, filters.dateTo]);
+  }, [filters.dateFrom, filters.dateTo, dateBasis]);
 
   const fetchStats = useCallback(async () => {
     setLoading(true);
@@ -232,6 +236,7 @@ const PhoneDashboard = () => {
       if (filters.r1Status && d.r1Status !== filters.r1Status) return false;
       if (filters.r2Status && d.r2Status !== filters.r2Status) return false;
       if (!matchesBillFilters(d, filters)) return false;
+      if (!matchesBillingFilters(d, filters)) return false;
       if (!matchesTagFilters(d, filters)) return false;
       return true;
     });
@@ -295,7 +300,7 @@ const PhoneDashboard = () => {
 
     const profitByMonth = {};
     soldDeals.forEach((d) => {
-      const date = new Date(d.purchaseDate);
+      const date = new Date(dateOfBasis(d, dateBasis) || d.purchaseDate);
       const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
       if (!profitByMonth[key])
         profitByMonth[key] = { gross: 0, net: 0, revenue: 0, count: 0 };
@@ -344,7 +349,7 @@ const PhoneDashboard = () => {
       profitByProduct,
       gst: summarizeGst(filtered),
     });
-  }, [rawDeals, allDealsStats, filters]);
+  }, [rawDeals, allDealsStats, filters, dateBasis]);
 
   // ── Chart data builders ──────────────────────────────────────────────────
   const profitByMonthChartData = stats
@@ -561,6 +566,9 @@ const PhoneDashboard = () => {
         compact={true}
       />
 
+      {/* Which date the month strip filters on */}
+      <DateBasisToggle value={dateBasis} onChange={setDateBasis} />
+
       {/* Month / Year quick-select strip */}
       <div className="bg-white border border-slate-200 rounded-xl mb-4 overflow-hidden">
         {/* Year row */}
@@ -754,8 +762,9 @@ const PhoneDashboard = () => {
                 </div>
 
                 <p className="text-xs text-slate-400">
-                  Ideal = {GST_METHOD_LABEL}, where margin = real selling price −
-                  buying price, on sold GST deals. Actual = the GST charge saved
+                  Ideal = {GST_METHOD_LABEL}, where margin = bill amount −
+                  buying price, on billed GST deals (bill amount defaults to
+                  the selling price). Actual = the GST charge saved
                   on each deal.
                 </p>
 
@@ -809,10 +818,10 @@ const PhoneDashboard = () => {
                                   <span className="font-medium">
                                     {r.product}
                                   </span>
-                                  {r.soldTo && (
+                                  {r.billedTo && (
                                     <span className="text-slate-400">
                                       {" "}
-                                      · {r.soldTo}
+                                      · {r.billedTo}
                                     </span>
                                   )}
                                 </td>
