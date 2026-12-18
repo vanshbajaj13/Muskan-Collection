@@ -159,6 +159,9 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
       ? parseFloat(form.billAmount)
       : NaN;
   const billTotal = Number.isNaN(billUnit) ? null : round2(billUnit * qty);
+  // GST sale = bought with GST, or sold on a GST bill (selling bill attached).
+  // Such a deal goes in R1 and carries a GST charge.
+  const gstSale = !!form.withGST || !!(form.sellingBillUrl || "").trim();
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -179,10 +182,10 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
       charges: parseFloat(form.charges) || 0,
       imeiNumber: form.imeiNumber || "",
       purchaseBillUrl: form.purchaseBillUrl || "",
-      sellingBillUrl: form.withGST ? form.sellingBillUrl || "" : "",
-      gstCharge: form.withGST ? parseFloat(form.gstCharge) || 0 : 0,
+      sellingBillUrl: (form.sellingBillUrl || "").trim(),
+      gstCharge: gstSale ? parseFloat(form.gstCharge) || 0 : 0,
       r1Filed: form.withGST ? form.r1Filed : false,
-      r2Filed: form.withGST ? form.r2Filed : false,
+      r2Filed: gstSale ? form.r2Filed : false,
       commissionAmount: parseFloat(form.commissionAmount) || 0,
       sellingPrice: sellTotal,
       billedTo: (form.billedTo || "").trim(),
@@ -205,9 +208,14 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
   // GST is filed on the BILL, so the suggestion uses the bill amount
   // (which equals the selling price unless billing was changed).
   const gstBase = billTotal !== null ? billTotal : sellTotal;
+  // Bought without GST → no input credit, so GST is on the whole bill.
   const suggestedGstCharge =
-    form.withGST && gstBase > 0 && buyTotal > 0
-      ? gstOnMargin(gstBase - buyTotal)
+    gstSale && gstBase > 0
+      ? form.withGST
+        ? buyTotal > 0
+          ? gstOnMargin(gstBase - buyTotal)
+          : 0
+        : gstOnMargin(gstBase)
       : 0;
 
   // Keep the GST charge box in sync with the suggested GST (see gstUtils) as the
@@ -215,17 +223,17 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
   // in themselves. Once they touch the box, it's theirs until they hit
   // "Reset to 18%".
   useEffect(() => {
-    if (!form.withGST) return;
+    if (!gstSale) return;
     if (gstManuallyEdited) return;
     set("gstCharge", suggestedGstCharge || "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.withGST, suggestedGstCharge, gstManuallyEdited]);
+  }, [gstSale, suggestedGstCharge, gstManuallyEdited]);
 
   const netProfit =
     grossProfit !== null
       ? grossProfit -
         (parseFloat(form.commissionAmount) || 0) -
-        (form.withGST ? parseFloat(form.gstCharge) || 0 : 0)
+        (gstSale ? parseFloat(form.gstCharge) || 0 : 0)
       : null;
 
   return (
@@ -532,8 +540,8 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
           </div>
         </section>
 
-        {/* ── GST Charge (only for GST deals) ─────────────────────────── */}
-        {form.withGST && (
+        {/* ── GST Charge (GST purchase, or sold on a GST bill) ─────────── */}
+        {gstSale && (
           <section>
             <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-500 mb-3 pb-1 border-b border-slate-100">
               GST
@@ -543,7 +551,9 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
                 label="GST Charge (₹)"
                 hint={
                   grossProfit !== null
-                    ? `${GST_METHOD_LABEL} (bill amount − buying) ≈ ₹${suggestedGstCharge.toLocaleString("en-IN")}`
+                    ? form.withGST
+                      ? `${GST_METHOD_LABEL} (bill amount − buying) ≈ ₹${suggestedGstCharge.toLocaleString("en-IN")}`
+                      : `Bought without GST (no input credit): 18/118 of bill amount ≈ ₹${suggestedGstCharge.toLocaleString("en-IN")}`
                     : `${GST_METHOD_LABEL}, once sold`
                 }
               >
@@ -630,23 +640,25 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
                 />
               </Field>
 
-              {form.withGST && (
-                <Field
-                  label="Selling Bill URL"
-                  hint="Drive link to the selling bill"
-                >
-                  <Input
-                    type="url"
-                    placeholder="https://drive.google.com/…"
-                    value={form.sellingBillUrl}
-                    onChange={(e) => set("sellingBillUrl", e.target.value)}
-                  />
-                </Field>
-              )}
+              <Field
+                label="Selling Bill URL"
+                hint={
+                  form.withGST
+                    ? "Drive link to the selling bill"
+                    : "Attach if sold on a GST bill — the deal then counts in R1"
+                }
+              >
+                <Input
+                  type="url"
+                  placeholder="https://drive.google.com/…"
+                  value={form.sellingBillUrl}
+                  onChange={(e) => set("sellingBillUrl", e.target.value)}
+                />
+              </Field>
             </div>
           )}
 
-          {showSaleFields && form.withGST && (
+          {showSaleFields && gstSale && (
             <div className="mt-3 flex items-center justify-between bg-indigo-50 border border-indigo-100 rounded-lg px-4 py-3">
               <div>
                 <p className="text-sm font-semibold text-indigo-800">
@@ -848,7 +860,7 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
               )}
 
               {/* GST */}
-              {form.withGST && (parseFloat(form.gstCharge) || 0) > 0 && (
+              {gstSale && (parseFloat(form.gstCharge) || 0) > 0 && (
                 <div className="flex justify-between items-center py-1.5 mt-0.5">
                   <span className="text-slate-500">− GST</span>
                   <span className="font-medium text-rose-400">
@@ -894,7 +906,7 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
                 <div className="mt-3 pt-2 border-t border-slate-200">
                   <p className="text-[10px] leading-relaxed text-slate-400">
                     Selling Price − Buying Price − Commission
-                    {form.withGST ? " − GST" : ""}
+                    {gstSale ? " − GST" : ""}
                     {" = "}
                     <span className="font-semibold text-slate-500">
                       Net Profit

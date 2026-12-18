@@ -174,11 +174,15 @@ phoneDealSchema.virtual("effectiveBillDate").get(function () {
 });
 
 // ── Virtual: R1 status (GST filing on selling side) ─────────────────
-// "not_applicable" → deal is not withGST, or not billed/sold yet
-// "pending"        → withGST, billed, but not yet filed
-// "filed"          → withGST, billed, and filed
+// A GST sale = bought with GST, OR sold on a GST bill (selling bill attached)
+// "not_applicable" → not a GST sale, or not billed/sold yet
+// "pending"        → GST sale, billed, but not yet filed
+// "filed"          → GST sale, billed, and filed
+phoneDealSchema.virtual("isGstSale").get(function () {
+  return !!this.withGST || !!(this.sellingBillUrl || "").trim();
+});
 phoneDealSchema.virtual("r1Status").get(function () {   // R1 = SALES
-  if (!this.withGST) return "not_applicable";
+  if (!this.isGstSale) return "not_applicable";
   if (!(this.effectiveBillAmount > 0)) return "not_applicable";
   return this.r2Filed ? "filed" : "pending";
 });

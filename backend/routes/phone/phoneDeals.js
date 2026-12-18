@@ -220,9 +220,10 @@ router.delete(
 
 // ── BULK: mark GST returns (R1 / R3B) as filed or pending for many deals ──
 // Body: { returnType: "r1" | "r3b", filed: boolean, dealIds: [id, ...], filedDate?: number }
-//  - "r3b" is stored in the existing r2Filed / r2FiledDate fields (only the
-//    label changed to R3B, so no data migration is needed).
-//  - Only GST deals are touched; R3B additionally requires the deal to be sold.
+//  - R1 is stored in r2Filed / r2FiledDate, R3B in r1Filed / r1FiledDate
+//    (legacy names, so no data migration was needed).
+//  - R1 needs a GST sale (bought with GST or sold on a GST bill) that is
+//    billed; R3B needs a deal bought with GST.
 //  - Updates go through findByIdAndUpdate one-by-one (NOT updateMany) so every
 //    change is picked up by the audit-log hooks.
 router.post("/meta/gst-filing", protect, protectVansh, async (req, res) => {
@@ -265,7 +266,9 @@ router.post("/meta/gst-filing", protect, protectVansh, async (req, res) => {
         skipped.push({ id, reason: "deal not found" });
         continue;
       }
-      if (!deal.withGST) {
+      // R1 (sales): bought with GST or sold on a GST bill.
+      // R3B (input credit): only deals bought with GST.
+      if (returnType === "r1" ? !deal.isGstSale : !deal.withGST) {
         skipped.push({ id, reason: "not a GST deal" });
         continue;
       }

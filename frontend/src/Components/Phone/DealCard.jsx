@@ -18,6 +18,9 @@ import {
   billAmountOf,
   billDateOf,
   billDiffersFromSale,
+  isGstSale,
+  saleDataIssue,
+  SALE_ISSUE_LABEL,
 } from "./gstUtils";
 import {
   PAYMENT_METHODS,
@@ -293,6 +296,11 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                 Excess {formatCurrency(excess)}
               </span>
             )}
+            {saleDataIssue(deal) && (
+              <span className="text-xs text-rose-600 font-medium bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
+                {SALE_ISSUE_LABEL[saleDataIssue(deal)]}
+              </span>
+            )}
             {deal.cashbackStatus === "pending" && (
               <span className="text-xs text-violet-600 font-medium bg-violet-50 border border-violet-200 px-1.5 py-0.5 rounded">
                 Cashback pending
@@ -494,7 +502,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                     />
                   </>
                 )}
-                {deal.withGST && (
+                {(deal.withGST || (deal.sellingBillUrl || "").trim()) && (
                   <Row
                     label="Selling Bill"
                     value={
@@ -657,7 +665,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
                     </div>
 
                     {/* GST charge (only for GST deals with a charge set) */}
-                    {deal.withGST && deal.gstCharge > 0 && (
+                    {isGstSale(deal) && deal.gstCharge > 0 && (
                       <div className="flex justify-between items-center py-1.5 mt-0.5">
                         <span className="text-slate-500">− GST paid</span>
                         <span className="font-medium text-rose-400">
@@ -694,7 +702,7 @@ const DealCard = ({ deal, onEdit, onDelete, onRefresh, onDealUpdated }) => {
 
                     {/* Net Profit — only show separately if commission or GST exists */}
                     {(deal.commissionAmount > 0 ||
-                      (deal.withGST && deal.gstCharge > 0)) && (
+                      (isGstSale(deal) && deal.gstCharge > 0)) && (
                       <div className="border-t border-slate-200 mt-1 pt-2 flex justify-between items-center">
                         <span className="text-slate-700 font-bold text-xs uppercase tracking-wide">
                           Net Profit

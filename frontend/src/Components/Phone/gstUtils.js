@@ -76,13 +76,54 @@ export const dateOfBasis = (d, basis) => {
   return d.purchaseDate || null;
 };
 
-export const isSoldGstDeal = (d) =>
-  !!d && !!d.withGST && Number(billAmountOf(d)) > 0;
+// ── Which deals are in which return ─────────────────────────────────────────
+// A deal is a GST SALE (goes in R1 / 3B outward) when it was bought with GST,
+// OR it has a selling bill attached (e.g. bought without GST, sold on a
+// GST invoice). A GST PURCHASE (input credit) needs the deal bought with GST.
+export const hasSellingBill = (d) => !!d && !!(d.sellingBillUrl || "").trim();
+export const isGstSale = (d) => !!d && (!!d.withGST || hasSellingBill(d));
 
-// Real margin on the deal (can be negative if billed at a loss) — uses the
-// BILL amount, since that is what the GST return is filed on.
-export const realMargin = (d) =>
-  isSoldGstDeal(d) ? Number(billAmountOf(d)) - (Number(d.buyingPrice) || 0) : 0;
+export const isSoldGstDeal = (d) =>
+  isGstSale(d) && Number(billAmountOf(d)) > 0;
+
+// Input-credit month: the invoice date (= purchase date) or, when the phone
+// arrived later, the Item Received Date — credit can only be taken once the
+// goods are received.
+export const creditDateOf = (d) => {
+  if (!d) return null;
+  const p = Number(d.purchaseDate) || 0;
+  const r = Number(d.itemReceivedDate) || 0;
+  return Math.max(p, r) || null;
+};
+
+// Sold-looking deals that can't be placed in R1 correctly:
+//   "no_price" → has a buyer / sale date / payments but no selling price
+//   "no_date"  → has a selling price but neither a sale date nor a bill date
+export const saleDataIssue = (d) => {
+  if (!d) return null;
+  const amount = Number(billAmountOf(d)) || 0;
+  const looksSold =
+    !!(d.soldTo || "").trim() ||
+    !!d.saleDate ||
+    (d.payments || []).some((p) => Number(p.amount) > 0);
+  if (amount <= 0 && looksSold) return "no_price";
+  if (amount > 0 && !billDateOf(d)) return "no_date";
+  return null;
+};
+
+export const SALE_ISSUE_LABEL = {
+  no_price: "Sold but no selling price",
+  no_date: "No sale / bill date",
+};
+
+// Taxable margin (can be negative if billed at a loss) — uses the BILL
+// amount. Bought without GST there is no input credit, so the whole bill
+// is the margin for GST purposes.
+export const realMargin = (d) => {
+  if (!isSoldGstDeal(d)) return 0;
+  const bill = Number(billAmountOf(d));
+  return d.withGST ? bill - (Number(d.buyingPrice) || 0) : bill;
+};
 
 export const idealGst = (d) =>
   isSoldGstDeal(d) ? gstOnMargin(realMargin(d)) : 0;
@@ -90,8 +131,49 @@ export const idealGst = (d) =>
 export const actualGst = (d) =>
   isSoldGstDeal(d) ? Number(d.gstCharge) || 0 : 0;
 
+// ── GST-inclusive amount split ──────────────────────────────────────────────
+const r2 = (n) => Math.round(n * 100) / 100;
+export const splitInclusive = (total) => {
+  const t = Number(total) || 0;
+  const taxable = r2(t / (1 + GST_RATE));
+  return { total: r2(t), taxable, tax: r2(t - taxable) };
+};
+
+// ── GSTR-3B for one month ───────────────────────────────────────────────────
+//   Outward (3.1a): GST sales billed in the month (bill date, falls back to
+//                   sale date), valued at the bill amount
+//   Input credit (4A): GST purchases whose credit month (see creditDateOf)
+//                   is this month
+//   Net payable   = output tax − input credit (negative → credit carried
+//                   forward). Opening credit balance from earlier months is
+//                   NOT known to the website, so it is not included.
+export const summarize3B = (
+  deals = [],
+  monthStart,
+  monthEnd,
+  itcDateOf = creditDateOf,
+) => {
+  const inMonth = (ts) => !!ts && ts >= monthStart && ts < monthEnd;
+  const sales = deals.filter((d) => isSoldGstDeal(d) && inMonth(billDateOf(d)));
+  const purchases = deals.filter((d) => d.withGST && inMonth(itcDateOf(d)));
+  const out = splitInclusive(
+    sales.reduce((s, d) => s + (Number(billAmountOf(d)) || 0), 0),
+  );
+  const itc = splitInclusive(
+    purchases.reduce((s, d) => s + (Number(d.buyingPrice) || 0), 0),
+  );
+  return {
+    sales,
+    purchases,
+    outward: out,
+    itc,
+    net: r2(out.tax - itc.tax),
+  };
+};
+
 export const summarizeGst = (deals = []) => {
-  const gstDeals = deals.filter((d) => d.withGST);
+  const gstDeals = deals.filter((d) => isGstSale(d));
+  const purchaseDeals = deals.filter((d) => d.withGST);
   const sold = gstDeals.filter(isSoldGstDeal);
 
   const rows = sold
@@ -135,8 +217,11 @@ export const summarizeGst = (deals = []) => {
     // filing status
     r1Pending: sold.filter((d) => !d.r2Filed).length,
     r1Filed: sold.filter((d) => d.r2Filed).length,
-    r3bPending: gstDeals.filter((d) => !d.r1Filed).length,
-    r3bFiled: gstDeals.filter((d) => d.r1Filed).length,
+    r3bPending: purchaseDeals.filter((d) => !d.r1Filed).length,
+    r3bFiled: purchaseDeals.filter((d) => d.r1Filed).length,
+    // sold-looking deals missing a selling price or a sale/bill date
+    saleIssueCount: gstDeals.filter((d) => !d.r2Filed && saleDataIssue(d))
+      .length,
     rows,
   };
 };

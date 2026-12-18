@@ -192,8 +192,11 @@ const BulkSaleModal = ({ onClose, onDone }) => {
       p.saleDate = tsFromDate(saleDate);
       if (billDateLinked) p.billDate = p.saleDate;
     }
-    // Selling bill only applies to GST deals (same rule as the deal form)
-    if (billUrl.trim() && d.withGST) p.sellingBillUrl = billUrl.trim();
+    // A selling bill makes the deal a GST sale (counts in R1), even when it
+    // was bought without GST — same rule as the deal form.
+    if (billUrl.trim()) p.sellingBillUrl = billUrl.trim();
+    const gstSale =
+      !!d.withGST || !!(p.sellingBillUrl || d.sellingBillUrl || "").trim();
     const total = totalFor(d);
     // Cost of the units actually sold (proportional when splitting)
     const q = qtyOf(d);
@@ -205,10 +208,10 @@ const BulkSaleModal = ({ onClose, onDone }) => {
       if (billAmtLinked) p.billAmount = total;
       // Same behaviour as the deal form: suggest GST for a GST deal that has
       // no GST charge saved yet. A GST charge already saved is never touched.
-      if (d.withGST && !(Number(d.gstCharge) > 0)) {
-        p.gstCharge = gstOnMargin(
-          (billAmtLinked ? total : Number(d.billAmount)) - soldBuying,
-        );
+      if (gstSale && !(Number(d.gstCharge) > 0)) {
+        const bill = billAmtLinked ? total : Number(d.billAmount);
+        // Bought without GST → no input credit → GST on the whole bill
+        p.gstCharge = gstOnMargin(d.withGST ? bill - soldBuying : bill);
       }
     }
     return p;
@@ -358,7 +361,7 @@ const InfoChip = ({ children, title, className = "" }) =>
             </Field>
             <Field
               label="Selling Bill URL"
-              hint="Applied to GST deals only"
+              hint="Applied to every selected deal — they then count in R1"
             >
               <Input
                 type="url"

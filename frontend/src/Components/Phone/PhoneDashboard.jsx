@@ -764,7 +764,8 @@ const PhoneDashboard = () => {
                 <p className="text-xs text-slate-400">
                   Ideal = {GST_METHOD_LABEL}, where margin = bill amount −
                   buying price, on billed GST deals (bill amount defaults to
-                  the selling price). Actual = the GST charge saved
+                  the selling price; deals bought without GST but sold on a GST
+                  bill have no input credit, so their whole bill counts). Actual = the GST charge saved
                   on each deal.
                 </p>
 
@@ -773,6 +774,16 @@ const PhoneDashboard = () => {
                     {stats.gst.noGstRecordedCount} sold GST deal
                     {stats.gst.noGstRecordedCount !== 1 ? "s have" : " has"} no
                     GST charge recorded — they count as ₹0 paid.
+                  </p>
+                )}
+
+                {stats.gst.saleIssueCount > 0 && (
+                  <p className="text-xs text-rose-600">
+                    {stats.gst.saleIssueCount} sold deal
+                    {stats.gst.saleIssueCount !== 1 ? "s are" : " is"} missing a
+                    selling price or sale date, so{" "}
+                    {stats.gst.saleIssueCount !== 1 ? "they are" : "it is"} left
+                    out of R1 — see the list in "Manage R1 / R3B filing".
                   </p>
                 )}
 

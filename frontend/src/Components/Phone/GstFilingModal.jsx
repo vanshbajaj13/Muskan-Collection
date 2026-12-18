@@ -2,29 +2,40 @@ import React, { useEffect, useMemo, useState } from "react";
 import { usePhone } from "./PhoneContext";
 import { Modal, Btn, Spinner, ConfirmModal } from "./PhoneUI";
 import {
-  GST_RATE,
   DATE_BASES,
   dateOfBasis,
   billAmountOf,
   billedToOf,
+  creditDateOf,
+  isGstSale,
+  isSoldGstDeal,
+  saleDataIssue,
+  SALE_ISSUE_LABEL,
+  splitInclusive,
+  summarize3B,
 } from "./gstUtils";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Monthly GST filing helper.
 //
-// R1 and R3B are filed once a month, so instead of opening every deal this lets
-// you pick a return + month and mark all matching GST deals as Filed in one go
-// (or flip a month back to Pending if something was marked by mistake).
+// Pick a return + month, see what should be reported, and mark the matching
+// deals as Filed in one go (or flip a month back to Pending).
 //
-//   R1  → SALES      matched on BILL date by default (GST deals billed in
-//                    that month), valued at the bill amount
-//   R3B → PURCHASES  matched on purchase date by default
+//   R1  → SALES. GST sales (bought with GST, or sold on a GST bill) billed in
+//         that month, valued at the bill amount. Default date: Bill Date.
+//   R3B → the monthly SUMMARY return:
+//           outward sales + tax (same sales as R1, by bill date)
+//           − input credit on GST purchases (by credit date)
+//           = net GST payable (or credit carried forward).
+//         The deals marked "R3B filed" are the purchases whose credit was
+//         claimed. Default date: Credit Date = purchase/invoice date, or the
+//         Item Received Date when the phone arrived later.
 //
-// The "Match on" capsules switch either return to purchase / sold / bill date.
+// Deals from earlier months that are still pending are listed separately and
+// are NOT counted unless "Include older pending deals" is ticked.
 //
-// Note: legacy field names are kept — R1 (sales) is stored in r2Filed /
-// r2FiledDate and R3B (purchases) in r1Filed / r1FiledDate — so no data had
-// to be migrated.
+// Legacy field names: R1 is stored in r2Filed / r2FiledDate, R3B in
+// r1Filed / r1FiledDate.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MONTHS = [
@@ -32,24 +43,28 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
+const CREDIT_BASIS = { key: "credit", label: "Credit Date", short: "Credit" };
+
 const RETURNS = {
   r1: {
     label: "R1",
     fileKey: "r2Filed",
     defaultBasis: "bill",
+    bases: DATE_BASES,
+    eligible: (d) => isSoldGstDeal(d),
     amountOf: (d) => billAmountOf(d),
     partyOf: (d) => billedToOf(d),
-    valueLabel: "Total billed value (incl. GST)",
-    taxableLabel: "Expected R1 value (excl. GST)",
+    valueLabel: "Billed value (incl. GST)",
   },
   r3b: {
     label: "R3B",
     fileKey: "r1Filed",
-    defaultBasis: "purchase",
+    defaultBasis: "credit",
+    bases: [CREDIT_BASIS, ...DATE_BASES],
+    eligible: (d) => !!d.withGST,
     amountOf: (d) => d.buyingPrice,
     partyOf: (d) => d.purchasedFrom,
-    valueLabel: "Total purchase value (incl. GST)",
-    taxableLabel: "Expected R3B value (excl. GST)",
+    valueLabel: "Purchase value (incl. GST)",
   },
 };
 
@@ -57,7 +72,7 @@ const localISO = (dt) =>
   `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 
 const Segmented = ({ value, onChange, options }) => (
-  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+  <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-0.5">
     {options.map((o) => (
       <button
         key={o.key}
@@ -78,6 +93,31 @@ const Segmented = ({ value, onChange, options }) => (
 const selectCls =
   "border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent";
 
+// One label / value line in a totals box
+const Line = ({ label, value, strong, tone = "slate", sub }) => (
+  <div className="flex items-center justify-between gap-3">
+    <span
+      className={`text-xs ${strong ? "font-bold" : "font-semibold"} ${
+        tone === "indigo"
+          ? "text-indigo-600"
+          : tone === "emerald"
+            ? "text-emerald-700"
+            : tone === "rose"
+              ? "text-rose-600"
+              : "text-slate-600"
+      }`}
+    >
+      {label}
+      {sub && <span className="ml-1 font-normal text-slate-400">{sub}</span>}
+    </span>
+    <span
+      className={`text-sm ${strong ? "font-extrabold" : "font-bold"} text-slate-800 shrink-0`}
+    >
+      {value}
+    </span>
+  </div>
+);
+
 const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   const { getDeals, setGstFiling, formatCurrency, formatDate, tsFromDate } =
     usePhone();
@@ -94,8 +134,6 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   const [confirming, setConfirming] = useState(false); // typed-CONFIRM step
 
   const [returnType, setReturnTypeState] = useState(initialReturn);
-  // Which date decides the month: bill date for R1, purchase date for R3B
-  // by default — switchable to any of purchase / sold / bill.
   const [basis, setBasis] = useState(RETURNS[initialReturn].defaultBasis);
   const setReturnType = (rt) => {
     setReturnTypeState(rt);
@@ -104,7 +142,9 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   const [mode, setMode] = useState("filed"); // "filed" | "pending"
   const [year, setYear] = useState(prev.getFullYear());
   const [month, setMonth] = useState(prev.getMonth()); // 0-based
-  const [includeOlder, setIncludeOlder] = useState(true);
+  const [includeOlder, setIncludeOlder] = useState(false);
+  const [showOlder, setShowOlder] = useState(false);
+  const [showIssues, setShowIssues] = useState(false);
   const [filedDate, setFiledDate] = useState(localISO(now));
   const [selected, setSelected] = useState(new Set());
 
@@ -127,40 +167,65 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   }, []);
 
   const cfg = RETURNS[returnType];
-  const basisCfg = DATE_BASES.find((b) => b.key === basis) || DATE_BASES[0];
-  // Date used for this deal. R1 falls back to the purchase date for a billed
-  // deal with no sale/bill date (same as before); otherwise no date = skipped.
-  const dateOf = (d) =>
-    dateOfBasis(d, basis) || (returnType === "r1" ? d.purchaseDate : null);
+  const basisCfg = cfg.bases.find((b) => b.key === basis) || cfg.bases[0];
   const monthStart = new Date(year, month, 1).getTime();
   const monthEnd = new Date(year, month + 1, 1).getTime(); // exclusive
+  const monthLabel = `${MONTHS[month]} ${year}`;
+  const verb = mode === "filed" ? "Filed" : "Pending";
 
-  const candidates = useMemo(() => {
+  // ── Deal lists ────────────────────────────────────────────────────────────
+  const { monthDeals, olderDeals, issues, summary3B } = useMemo(() => {
     const c = RETURNS[returnType];
     const tsOf = (d) =>
-      dateOfBasis(d, basis) || (returnType === "r1" ? d.purchaseDate : null);
-    return deals
-      .filter((d) => {
-        if (!d.withGST) return false;
-        if (returnType === "r1" && !(billAmountOf(d) > 0)) return false;
-        const isFiled = !!d[c.fileKey];
-        const ts = tsOf(d);
-        if (!ts) return false; // no date on the chosen basis (e.g. unsold)
-        if (mode === "filed") {
-          if (isFiled) return false;
-          return ts < monthEnd && (includeOlder || ts >= monthStart);
-        }
-        // mode === "pending": only filed deals from the chosen month
-        if (!isFiled) return false;
-        return ts >= monthStart && ts < monthEnd;
-      })
-      .sort((a, b) => (tsOf(a) || 0) - (tsOf(b) || 0));
-  }, [deals, returnType, basis, mode, includeOlder, monthStart, monthEnd]);
+      basis === "credit" ? creditDateOf(d) : dateOfBasis(d, basis);
+    const byDate = (a, b) => (tsOf(a) || 0) - (tsOf(b) || 0);
 
-  // Whenever the list changes, start with everything ticked
+    const monthList = [];
+    const olderList = [];
+    deals.forEach((d) => {
+      if (!c.eligible(d)) return;
+      const ts = tsOf(d);
+      if (!ts) return; // no date on the chosen basis — see "issues"
+      const isFiled = !!d[c.fileKey];
+      const inMonth = ts >= monthStart && ts < monthEnd;
+      if (mode === "filed") {
+        if (isFiled) return;
+        if (inMonth) monthList.push(d);
+        else if (ts < monthStart) olderList.push(d);
+      } else if (isFiled && inMonth) {
+        monthList.push(d);
+      }
+    });
+
+    // Sold-looking GST deals that can't be placed in R1 (missing price/date)
+    const issueList =
+      returnType === "r1"
+        ? deals.filter(
+            (d) => (isGstSale(d) && !d.r2Filed && saleDataIssue(d)),
+          )
+        : [];
+
+    return {
+      monthDeals: monthList.sort(byDate),
+      olderDeals: olderList.sort(byDate),
+      issues: issueList,
+      summary3B:
+        returnType === "r3b"
+          ? summarize3B(deals, monthStart, monthEnd, tsOf)
+          : null,
+    };
+  }, [deals, returnType, basis, mode, monthStart, monthEnd]);
+
+  // Deals that can be marked: this month, plus older ones only when included
+  const markable = useMemo(
+    () => (includeOlder ? [...olderDeals, ...monthDeals] : monthDeals),
+    [includeOlder, olderDeals, monthDeals],
+  );
+
+  // Whenever the list changes, start with every markable deal ticked
   useEffect(() => {
-    setSelected(new Set(candidates.map((d) => d._id)));
-  }, [candidates]);
+    setSelected(new Set(markable.map((d) => d._id)));
+  }, [markable]);
 
   const toggle = (id) =>
     setSelected((s) => {
@@ -169,20 +234,16 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
       return n;
     });
 
-  const allTicked = candidates.length > 0 && selected.size === candidates.length;
+  const allTicked = markable.length > 0 && markable.every((d) => selected.has(d._id));
   const sumOf = (list) =>
     list.reduce((s, d) => s + (Number(cfg.amountOf(d)) || 0), 0);
-  const listedTotal = sumOf(candidates);
-  const selectedTotal = sumOf(candidates.filter((d) => selected.has(d._id)));
-  // Prices include 18% GST, so the value to report is total × 100 / 118
-  const taxableOf = (t) => Math.round((t / (1 + GST_RATE)) * 100) / 100;
-  const selectedTaxable = taxableOf(selectedTotal);
-  const listedTaxable = taxableOf(listedTotal);
-  const monthLabel = `${MONTHS[month]} ${year}`;
-  const verb = mode === "filed" ? "Filed" : "Pending";
+  const chosen = markable.filter((d) => selected.has(d._id));
+  const chosenSplit = splitInclusive(sumOf(chosen));
+  const monthSplit = splitInclusive(sumOf(monthDeals));
+  const olderSplit = splitInclusive(sumOf(olderDeals));
 
   const submit = async () => {
-    const ids = candidates.filter((d) => selected.has(d._id)).map((d) => d._id);
+    const ids = chosen.map((d) => d._id);
     if (!ids.length) return;
     setSaving(true);
     setError(null);
@@ -205,15 +266,66 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   };
 
   const years = Array.from({ length: 5 }, (_, i) => now.getFullYear() - 3 + i);
+  const tsOfRow = (d) =>
+    basis === "credit" ? creditDateOf(d) : dateOfBasis(d, basis);
+
+  // ── One deal row (checkbox optional) ──────────────────────────────────────
+  const DealRow = ({ d, selectable, older }) => {
+    const ts = tsOfRow(d);
+    const received =
+      returnType === "r3b" &&
+      d.itemReceivedDate &&
+      d.itemReceivedDate > (d.purchaseDate || 0);
+    return (
+      <label
+        className={`flex items-center gap-3 px-3 py-2.5 ${
+          selectable ? "cursor-pointer hover:bg-slate-50" : "opacity-60"
+        }`}
+      >
+        <input
+          type="checkbox"
+          className="w-4 h-4 accent-indigo-600 shrink-0"
+          checked={selectable && selected.has(d._id)}
+          disabled={!selectable}
+          onChange={() => toggle(d._id)}
+        />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-slate-800 truncate">
+            {d.product}
+            {returnType === "r1" && !d.withGST && (
+              <span className="ml-1.5 text-[10px] font-semibold text-violet-700 bg-violet-50 border border-violet-200 px-1.5 py-0.5 rounded">
+                bought without GST
+              </span>
+            )}
+          </p>
+          <p className="text-xs text-slate-400 truncate">
+            {basisCfg.short} {formatDate(ts)}
+            {received && ` (received ${formatDate(d.itemReceivedDate)})`}
+            {cfg.partyOf(d) ? ` · ${cfg.partyOf(d)}` : ""}
+            {returnType === "r1" &&
+              d.soldTo &&
+              d.soldTo !== cfg.partyOf(d) &&
+              ` (sold to ${d.soldTo})`}
+            {older && (
+              <span className="ml-2 text-amber-600 font-semibold">older</span>
+            )}
+          </p>
+        </div>
+        <span className="text-xs font-semibold text-slate-600 shrink-0">
+          {formatCurrency(cfg.amountOf(d))}
+        </span>
+      </label>
+    );
+  };
 
   return (
     <Modal title="GST Filing — R1 / R3B" onClose={onClose}>
       {confirming && (
         <ConfirmModal
-          title={`Mark ${selected.size} deal${selected.size !== 1 ? "s" : ""} as ${cfg.label} ${verb}?`}
+          title={`Mark ${chosen.length} deal${chosen.length !== 1 ? "s" : ""} as ${cfg.label} ${verb}?`}
           body={`${cfg.label} · ${monthLabel}${
-            mode === "filed" && includeOlder ? " (and older pending deals)" : ""
-          }. ${cfg.valueLabel}: ${formatCurrency(selectedTotal)}. ${cfg.taxableLabel}: ${formatCurrency(selectedTaxable)}. Type CONFIRM to proceed.`}
+            includeOlder && olderDeals.length ? " (incl. older pending deals)" : ""
+          }. ${cfg.valueLabel}: ${formatCurrency(chosenSplit.total)}. Taxable value: ${formatCurrency(chosenSplit.taxable)}. GST: ${formatCurrency(chosenSplit.tax)}. Type CONFIRM to proceed.`}
           confirmTextRequired={true}
           onConfirm={submit}
           onCancel={() => setConfirming(false)}
@@ -227,8 +339,8 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
             value={returnType}
             onChange={setReturnType}
             options={[
-              { key: "r1", label: "R1" },
-              { key: "r3b", label: "R3B" },
+              { key: "r1", label: "R1 · Sales" },
+              { key: "r3b", label: "R3B · Summary" },
             ]}
           />
           <Segmented
@@ -247,11 +359,9 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
           <Segmented
             value={basis}
             onChange={setBasis}
-            options={DATE_BASES.map((b) => ({
+            options={cfg.bases.map((b) => ({
               key: b.key,
-              label:
-                b.label +
-                (b.key === cfg.defaultBasis ? " (default)" : ""),
+              label: b.label + (b.key === cfg.defaultBasis ? " (default)" : ""),
             }))}
           />
         </div>
@@ -301,30 +411,70 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
           )}
         </div>
 
-        {mode === "filed" && (
-          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              className="w-4 h-4 accent-indigo-600"
-              checked={includeOlder}
-              onChange={(e) => setIncludeOlder(e.target.checked)}
-            />
-            Also include older deals that are still pending (before{" "}
-            {MONTHS[month]})
-          </label>
-        )}
-
         <p className="text-xs text-slate-400">
-          {cfg.label} ({returnType === "r1" ? "sales" : "purchases"}) is matched on{" "}
-          {basisCfg.label.toLowerCase()}
-          {basis === "bill" ? " (sale date if no bill date)" : ""}.{" "}
-          {returnType === "r1" ? "Amounts are bill amounts. " : ""}
+          {returnType === "r1"
+            ? "R1 lists GST sales (bought with GST, or sold on a GST bill) at their bill amount. "
+            : "R3B deals are the GST purchases whose input credit is claimed. "}
+          Matched on {basisCfg.label.toLowerCase()}
+          {basis === "bill" ? " (sale date if no bill date)" : ""}
+          {basis === "credit"
+            ? " — the purchase date, or the item received date if it arrived later"
+            : ""}
+          .{" "}
           {mode === "filed"
-            ? `Showing pending ${cfg.label} deals up to the end of ${monthLabel}.`
-            : `Showing ${cfg.label} deals marked filed in ${monthLabel}.`}
+            ? `Showing pending ${cfg.label} deals for ${monthLabel}.`
+            : `Showing filed ${cfg.label} deals dated in ${monthLabel} (by ${basisCfg.label.toLowerCase()}).`}
         </p>
 
-        {/* Deal list */}
+        {/* ── R3B: the actual 3B summary for the month ─────────────────── */}
+        {summary3B && !loading && (
+          <div className="border border-indigo-100 bg-indigo-50/50 rounded-xl px-3 py-3 space-y-2">
+            <p className="text-xs font-bold uppercase tracking-widest text-indigo-500">
+              GSTR-3B · {monthLabel}
+            </p>
+            <div className="space-y-1.5">
+              <Line
+                label="3.1(a) Outward taxable value"
+                sub={`${summary3B.sales.length} sale${summary3B.sales.length !== 1 ? "s" : ""}, by bill date`}
+                value={formatCurrency(summary3B.outward.taxable)}
+              />
+              <Line
+                label="Output GST on sales"
+                value={formatCurrency(summary3B.outward.tax)}
+              />
+              <Line
+                label="4(A) Input tax credit"
+                sub={`${summary3B.purchases.length} purchase${summary3B.purchases.length !== 1 ? "s" : ""} · taxable ${formatCurrency(summary3B.itc.taxable)}`}
+                value={`− ${formatCurrency(summary3B.itc.tax)}`}
+              />
+              <div className="border-t border-indigo-100 pt-1.5">
+                {summary3B.net >= 0 ? (
+                  <Line
+                    strong
+                    tone="rose"
+                    label="Net GST payable"
+                    value={formatCurrency(summary3B.net)}
+                  />
+                ) : (
+                  <Line
+                    strong
+                    tone="emerald"
+                    label="Credit carried forward"
+                    value={formatCurrency(Math.abs(summary3B.net))}
+                  />
+                )}
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              All prices are treated as including 18% GST. Credit left over
+              from earlier months, the CGST / SGST / IGST split, and anything
+              not entered as a deal are not known here, so the CA's final
+              payable can differ by those.
+            </p>
+          </div>
+        )}
+
+        {/* ── Deal list for marking ─────────────────────────────────────── */}
         <div className="border border-slate-200 rounded-xl overflow-hidden">
           <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-slate-100">
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
@@ -332,19 +482,17 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
                 type="checkbox"
                 className="w-4 h-4 accent-indigo-600"
                 checked={allTicked}
-                disabled={!candidates.length}
+                disabled={!markable.length}
                 onChange={() =>
                   setSelected(
-                    allTicked
-                      ? new Set()
-                      : new Set(candidates.map((d) => d._id)),
+                    allTicked ? new Set() : new Set(markable.map((d) => d._id)),
                   )
                 }
               />
-              Select all
+              {monthLabel}
             </label>
             <span className="text-xs text-slate-400">
-              {selected.size} of {candidates.length} selected
+              {chosen.length} of {markable.length} selected
             </span>
           </div>
 
@@ -353,84 +501,139 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
               <div className="flex justify-center py-8">
                 <Spinner />
               </div>
-            ) : candidates.length === 0 ? (
-              <p className="text-sm text-slate-400 text-center py-8">
+            ) : monthDeals.length === 0 ? (
+              <p className="text-sm text-slate-400 text-center py-6">
                 {mode === "filed"
-                  ? `Nothing pending for ${cfg.label} 🎉`
+                  ? `Nothing pending for ${cfg.label} in ${monthLabel}`
                   : `No ${cfg.label}-filed deals in ${monthLabel}`}
               </p>
             ) : (
-              candidates.map((d) => {
-                const ts = dateOf(d) || 0;
-                const older = mode === "filed" && ts < monthStart;
-                return (
-                  <label
+              monthDeals.map((d) => <DealRow key={d._id} d={d} selectable />)
+            )}
+          </div>
+
+          {/* This month's totals */}
+          <div className="px-3 py-2.5 bg-slate-50 border-t border-slate-100 space-y-1.5">
+            <Line
+              label={`${cfg.valueLabel} — ${MONTHS[month]}`}
+              value={formatCurrency(monthSplit.total)}
+            />
+            <Line
+              tone="indigo"
+              label="Taxable value (excl. GST)"
+              value={formatCurrency(monthSplit.taxable)}
+            />
+            <Line
+              tone="indigo"
+              label={returnType === "r1" ? "GST on sales" : "Input credit (GST)"}
+              value={formatCurrency(monthSplit.tax)}
+            />
+          </div>
+        </div>
+
+        {/* ── Older pending deals (separate, not counted by default) ───── */}
+        {mode === "filed" && olderDeals.length > 0 && (
+          <div className="border border-amber-200 rounded-xl overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowOlder((v) => !v)}
+              className="w-full flex items-center justify-between px-3 py-2 bg-amber-50 hover:bg-amber-100/60 transition-colors"
+            >
+              <span className="text-xs font-semibold text-amber-800">
+                Older pending {cfg.label} deals before {MONTHS[month]} (
+                {olderDeals.length}) · {formatCurrency(olderSplit.total)}
+              </span>
+              <span className="text-amber-500 text-xs">
+                {showOlder ? "▲" : "▼"}
+              </span>
+            </button>
+            <div className="px-3 py-2 border-t border-amber-100 space-y-1">
+              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-indigo-600"
+                  checked={includeOlder}
+                  onChange={(e) => setIncludeOlder(e.target.checked)}
+                />
+                Include these in this filing
+              </label>
+              <p className="text-[11px] text-slate-400">
+                Usually these were already filed by your CA in their own month
+                and just never marked here — open the earlier month and mark
+                them there instead.
+              </p>
+            </div>
+            {showOlder && (
+              <div className="max-h-48 overflow-y-auto divide-y divide-amber-100 border-t border-amber-100">
+                {olderDeals.map((d) => (
+                  <DealRow key={d._id} d={d} selectable={includeOlder} older />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── R1: sold deals that can't be placed (missing price / date) ── */}
+        {returnType === "r1" && issues.length > 0 && (
+          <div className="border border-rose-200 rounded-xl overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowIssues((v) => !v)}
+              className="w-full flex items-center justify-between px-3 py-2 bg-rose-50 hover:bg-rose-100/60 transition-colors"
+            >
+              <span className="text-xs font-semibold text-rose-700">
+                ⚠ {issues.length} sold deal{issues.length !== 1 ? "s" : ""} not
+                counted in R1 — missing selling price or sale date
+              </span>
+              <span className="text-rose-400 text-xs">
+                {showIssues ? "▲" : "▼"}
+              </span>
+            </button>
+            {showIssues && (
+              <div className="max-h-48 overflow-y-auto divide-y divide-rose-100 border-t border-rose-100">
+                {issues.map((d) => (
+                  <div
                     key={d._id}
-                    className="flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-slate-50"
+                    className="flex items-center gap-3 px-3 py-2"
                   >
-                    <input
-                      type="checkbox"
-                      className="w-4 h-4 accent-indigo-600 shrink-0"
-                      checked={selected.has(d._id)}
-                      onChange={() => toggle(d._id)}
-                    />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-slate-800 truncate">
                         {d.product}
                       </p>
                       <p className="text-xs text-slate-400 truncate">
-                        {basisCfg.short} {formatDate(ts)}
-                        {cfg.partyOf(d) ? ` · ${cfg.partyOf(d)}` : ""}
-                        {returnType === "r1" &&
-                          d.soldTo &&
-                          d.soldTo !== cfg.partyOf(d) &&
-                          ` (sold to ${d.soldTo})`}
-                        {older && (
-                          <span className="ml-2 text-amber-600 font-semibold">
-                            older
-                          </span>
-                        )}
+                        Bought {formatDate(d.purchaseDate)}
+                        {d.soldTo ? ` · ${d.soldTo}` : ""}
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-slate-600 shrink-0">
-                      {formatCurrency(cfg.amountOf(d))}
+                    <span className="text-[11px] font-semibold text-rose-600 shrink-0">
+                      {SALE_ISSUE_LABEL[saleDataIssue(d)]}
                     </span>
-                  </label>
-                );
-              })
+                  </div>
+                ))}
+              </div>
             )}
+            <p className="px-3 py-2 text-[11px] text-slate-400 border-t border-rose-100">
+              Edit these deals to add the selling price / sale date so they
+              land in the right month.
+            </p>
           </div>
+        )}
 
-          {/* Total value + expected taxable value */}
-          <div className="px-3 py-2.5 bg-slate-50 border-t border-slate-100 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-600">
-                {cfg.valueLabel}
-              </span>
-              <span className="text-sm font-bold text-slate-800">
-                {formatCurrency(selectedTotal)}
-                {selectedTotal !== listedTotal && (
-                  <span className="ml-1.5 text-xs font-normal text-slate-400">
-                    of {formatCurrency(listedTotal)}
-                  </span>
-                )}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-indigo-600">
-                {cfg.taxableLabel}
-              </span>
-              <span className="text-sm font-bold text-indigo-700">
-                {formatCurrency(selectedTaxable)}
-                {selectedTotal !== listedTotal && (
-                  <span className="ml-1.5 text-xs font-normal text-slate-400">
-                    of {formatCurrency(listedTaxable)}
-                  </span>
-                )}
-              </span>
-            </div>
+        {/* Selected totals */}
+        {chosen.length !== monthDeals.length || includeOlder ? (
+          <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+            <Line
+              label="Selected to mark"
+              sub={`${chosen.length} deal${chosen.length !== 1 ? "s" : ""}`}
+              value={formatCurrency(chosenSplit.total)}
+            />
+            <Line
+              tone="indigo"
+              label="Taxable / GST"
+              value={`${formatCurrency(chosenSplit.taxable)} / ${formatCurrency(chosenSplit.tax)}`}
+            />
           </div>
-        </div>
+        ) : null}
 
         {error && <p className="text-sm text-rose-500">{error}</p>}
 
@@ -444,11 +647,11 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
               setError(null);
               setConfirming(true);
             }}
-            disabled={saving || selected.size === 0}
+            disabled={saving || chosen.length === 0}
           >
             {saving
               ? "Saving…"
-              : `Mark ${selected.size} deal${selected.size !== 1 ? "s" : ""} ${cfg.label} ${verb}`}
+              : `Mark ${chosen.length} deal${chosen.length !== 1 ? "s" : ""} ${cfg.label} ${verb}`}
           </Btn>
         </div>
       </div>
