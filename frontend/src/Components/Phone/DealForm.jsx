@@ -57,7 +57,17 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
   // Billing defaults to the sale (Billed To = Sold To, Bill Date = Sale Date,
   // Bill Amount = Selling Price). A field stops following the sale as soon
   // as it is edited by hand, until "Same as sale" is pressed.
-  const [billLink, setBillLink] = useState(ALL_LINKED);
+  const [billLink, setBillLinkState] = useState(ALL_LINKED);
+  // Mirror of billLink that is updated immediately, so the sync effect below
+  // never acts on a stale value (e.g. on the first render of an edit, when the
+  // saved deal is loaded in the same pass — it used to overwrite a saved bill
+  // date / billed-to / bill amount with the sale values).
+  const billLinkRef = useRef(ALL_LINKED);
+  const setBillLink = (next) => {
+    const v = typeof next === "function" ? next(billLinkRef.current) : next;
+    billLinkRef.current = v;
+    setBillLinkState(v);
+  };
 
   useEffect(() => {
     if (initial && !initializedRef.current) {
@@ -130,9 +140,10 @@ const DealForm = ({ initial, onSave, onCancel, loading }) => {
   useEffect(() => {
     setForm((f) => {
       const next = { ...f };
-      if (billLink.to) next.billedTo = f.soldTo;
-      if (billLink.amount) next.billAmount = f.sellingPrice;
-      if (billLink.date) next.billDate = f.saleDate;
+      const link = billLinkRef.current;
+      if (link.to) next.billedTo = f.soldTo;
+      if (link.amount) next.billAmount = f.sellingPrice;
+      if (link.date) next.billDate = f.saleDate;
       return next.billedTo === f.billedTo &&
         next.billAmount === f.billAmount &&
         next.billDate === f.billDate
