@@ -171,6 +171,91 @@ export const summarize3B = (
   };
 };
 
+// ── Running input-credit ledger (carry-forward) ─────────────────────────────
+// Unused input credit is not lost: it stays in the electronic credit ledger
+// and is set off against output GST in later months. Starting from the first
+// month that has any GST deal, each month:
+//   available = opening credit + this month's input credit
+//   if output GST ≤ available → pay ₹0 cash, closing = available − output
+//   else                      → pay (output − available) in cash, closing = 0
+// Cash paid is never turned back into credit.
+//
+// `openingOverride` (optional, ₹) replaces the computed opening balance of the
+// selected month — use it when the CA's ledger shows a different figure.
+const monthStartOf = (ts) => {
+  const d = new Date(ts);
+  return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+};
+const nextMonth = (ms) => {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+};
+
+const settleMonth = (opening, outputTax, itcTax) => {
+  const available = r2(opening + itcTax);
+  const creditUsed = r2(Math.min(available, outputTax));
+  return {
+    opening: r2(opening),
+    outputTax,
+    itcTax,
+    available,
+    creditUsed,
+    cashPayable: r2(outputTax - creditUsed),
+    closing: r2(available - creditUsed),
+  };
+};
+
+export const build3BLedger = (
+  deals = [],
+  monthStart,
+  itcDateOf = creditDateOf,
+  openingOverride = null,
+) => {
+  // earliest month with any GST sale or GST purchase
+  let first = null;
+  deals.forEach((d) => {
+    const ts = [
+      isSoldGstDeal(d) ? billDateOf(d) : null,
+      d.withGST ? itcDateOf(d) : null,
+    ].filter(Boolean);
+    ts.forEach((t) => {
+      if (first === null || t < first) first = t;
+    });
+  });
+
+  // Walk month by month up to (not including) the selected month
+  const history = [];
+  let opening = 0;
+  if (first !== null) {
+    for (let m = monthStartOf(first); m < monthStart; m = nextMonth(m)) {
+      const s = summarize3B(deals, m, nextMonth(m), itcDateOf);
+      const row = settleMonth(opening, s.outward.tax, s.itc.tax);
+      history.push({ monthStart: m, ...row });
+      opening = row.closing;
+    }
+  }
+
+  const computedOpening = r2(opening);
+  const useOverride =
+    openingOverride !== null &&
+    openingOverride !== "" &&
+    !Number.isNaN(Number(openingOverride));
+  const current = summarize3B(deals, monthStart, nextMonth(monthStart), itcDateOf);
+  const settled = settleMonth(
+    useOverride ? Math.max(0, Number(openingOverride)) : computedOpening,
+    current.outward.tax,
+    current.itc.tax,
+  );
+
+  return {
+    ...current,
+    computedOpening,
+    openingOverridden: useOverride,
+    ...settled,
+    history,
+  };
+};
+
 export const summarizeGst = (deals = []) => {
   const gstDeals = deals.filter((d) => isGstSale(d));
   const purchaseDeals = deals.filter((d) => d.withGST);

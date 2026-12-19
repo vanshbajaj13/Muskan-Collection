@@ -12,7 +12,7 @@ import {
   saleDataIssue,
   SALE_ISSUE_LABEL,
   splitInclusive,
-  summarize3B,
+  build3BLedger,
 } from "./gstUtils";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -26,7 +26,8 @@ import {
 //   R3B → the monthly SUMMARY return:
 //           outward sales + tax (same sales as R1, by bill date)
 //           − input credit on GST purchases (by credit date)
-//           = net GST payable (or credit carried forward).
+//           − credit carried forward from earlier months (running ledger)
+//           = GST payable in cash (or credit carried forward to next month).
 //         The deals marked "R3B filed" are the purchases whose credit was
 //         claimed. Default date: Credit Date = purchase/invoice date, or the
 //         Item Received Date when the phone arrived later.
@@ -147,6 +148,9 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
   const [showIssues, setShowIssues] = useState(false);
   const [filedDate, setFiledDate] = useState(localISO(now));
   const [selected, setSelected] = useState(new Set());
+  // Optional: opening credit as per the CA's ledger (overrides the computed one)
+  const [openingOverride, setOpeningOverride] = useState("");
+  const [showLedger, setShowLedger] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -211,10 +215,10 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
       issues: issueList,
       summary3B:
         returnType === "r3b"
-          ? summarize3B(deals, monthStart, monthEnd, tsOf)
+          ? build3BLedger(deals, monthStart, tsOf, openingOverride)
           : null,
     };
-  }, [deals, returnType, basis, mode, monthStart, monthEnd]);
+  }, [deals, returnType, basis, mode, monthStart, monthEnd, openingOverride]);
 
   // Deals that can be marked: this month, plus older ones only when included
   const markable = useMemo(
@@ -447,29 +451,122 @@ const GstFilingModal = ({ onClose, onDone, initialReturn = "r1" }) => {
                 sub={`${summary3B.purchases.length} purchase${summary3B.purchases.length !== 1 ? "s" : ""} · taxable ${formatCurrency(summary3B.itc.taxable)}`}
                 value={`− ${formatCurrency(summary3B.itc.tax)}`}
               />
-              <div className="border-t border-indigo-100 pt-1.5">
-                {summary3B.net >= 0 ? (
-                  <Line
-                    strong
-                    tone="rose"
-                    label="Net GST payable"
-                    value={formatCurrency(summary3B.net)}
-                  />
-                ) : (
-                  <Line
-                    strong
-                    tone="emerald"
-                    label="Credit carried forward"
-                    value={formatCurrency(Math.abs(summary3B.net))}
-                  />
-                )}
+              <Line
+                label="Net for this month"
+                sub="output − this month's credit"
+                value={formatCurrency(summary3B.net)}
+              />
+              <Line
+                tone="emerald"
+                label="Credit brought forward"
+                sub={
+                  summary3B.openingOverridden
+                    ? `as per CA (computed ${formatCurrency(summary3B.computedOpening)})`
+                    : "unused credit from earlier months"
+                }
+                value={formatCurrency(summary3B.opening)}
+              />
+              <Line
+                label="Credit used this month"
+                sub={`of ${formatCurrency(summary3B.available)} available`}
+                value={`− ${formatCurrency(summary3B.creditUsed)}`}
+              />
+              <div className="border-t border-indigo-100 pt-1.5 space-y-1.5">
+                <Line
+                  strong
+                  tone={summary3B.cashPayable > 0 ? "rose" : "emerald"}
+                  label="GST payable in cash"
+                  value={formatCurrency(summary3B.cashPayable)}
+                />
+                <Line
+                  strong
+                  tone="emerald"
+                  label="Credit carried forward to next month"
+                  value={formatCurrency(summary3B.closing)}
+                />
               </div>
             </div>
+
+            {/* Opening balance override */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[11px] text-slate-500 font-medium">
+                Opening credit as per CA (optional)
+              </span>
+              <input
+                type="number"
+                min="0"
+                placeholder={String(summary3B.computedOpening)}
+                value={openingOverride}
+                onChange={(e) => setOpeningOverride(e.target.value)}
+                onWheel={(e) => e.target.blur()}
+                className="w-32 border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              />
+              {openingOverride !== "" && (
+                <button
+                  type="button"
+                  onClick={() => setOpeningOverride("")}
+                  className="text-[11px] text-indigo-500 hover:text-indigo-700 font-medium"
+                >
+                  Use computed
+                </button>
+              )}
+            </div>
+
+            {/* Month-by-month ledger */}
+            {summary3B.history.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowLedger((v) => !v)}
+                  className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800"
+                >
+                  {showLedger ? "Hide" : "Show"} credit ledger ({summary3B.history.length} earlier month
+                  {summary3B.history.length !== 1 ? "s" : ""}) {showLedger ? "▲" : "▼"}
+                </button>
+                {showLedger && (
+                  <div className="mt-1.5 overflow-x-auto rounded-lg border border-indigo-100 bg-white">
+                    <table className="w-full text-[11px]">
+                      <thead className="bg-slate-50 text-slate-400 uppercase tracking-wide">
+                        <tr>
+                          <th className="text-left font-medium px-2 py-1.5">Month</th>
+                          <th className="text-right font-medium px-2 py-1.5">Opening</th>
+                          <th className="text-right font-medium px-2 py-1.5">Output</th>
+                          <th className="text-right font-medium px-2 py-1.5">Credit</th>
+                          <th className="text-right font-medium px-2 py-1.5">Cash</th>
+                          <th className="text-right font-medium px-2 py-1.5">Closing</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {summary3B.history.map((h) => {
+                          const dt = new Date(h.monthStart);
+                          return (
+                            <tr key={h.monthStart}>
+                              <td className="px-2 py-1.5 text-slate-600 whitespace-nowrap">
+                                {MONTHS[dt.getMonth()].slice(0, 3)} {dt.getFullYear()}
+                              </td>
+                              <td className="px-2 py-1.5 text-right text-slate-600">{formatCurrency(h.opening)}</td>
+                              <td className="px-2 py-1.5 text-right text-slate-600">{formatCurrency(h.outputTax)}</td>
+                              <td className="px-2 py-1.5 text-right text-slate-600">{formatCurrency(h.itcTax)}</td>
+                              <td className={`px-2 py-1.5 text-right font-semibold ${h.cashPayable > 0 ? "text-rose-500" : "text-slate-400"}`}>
+                                {formatCurrency(h.cashPayable)}
+                              </td>
+                              <td className="px-2 py-1.5 text-right font-semibold text-emerald-700">{formatCurrency(h.closing)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
             <p className="text-[11px] text-slate-400">
-              All prices are treated as including 18% GST. Credit left over
-              from earlier months, the CGST / SGST / IGST split, and anything
-              not entered as a deal are not known here, so the CA's final
-              payable can differ by those.
+              All prices are treated as including 18% GST. Credit brought
+              forward is worked out from your deals since the first GST month
+              on record — if the CA's ledger shows a different balance (credit
+              from before you used this site, non-phone purchases, interest /
+              late fee etc.), enter it above. The CGST / SGST / IGST split
+              isn't tracked here, so it's treated as one credit pool.
             </p>
           </div>
         )}
